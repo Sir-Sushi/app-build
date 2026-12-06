@@ -1,0 +1,106 @@
+import { InterTight_500Medium, InterTight_600SemiBold, InterTight_700Bold, useFonts } from '@expo-google-fonts/inter-tight';
+import { SpaceGrotesk_500Medium, SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk';
+import { Stack } from 'expo-router/stack';
+import { DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
+import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import { AppState, Appearance } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { ensurePlannerCalendar, requestCalendarAccess } from '@/calendar';
+import { migrate } from '@/db';
+import { font, paper } from '@/lib/theme';
+import { requestNotificationAccess } from '@/notifications';
+import { UndoToast } from '@/components/undo-toast';
+import { syncGmail } from '@/gmail';
+import { syncUntis } from '@/webuntis';
+
+// The device body is always warm paper (light): native pickers, sheets and keyboards follow it.
+Appearance.setColorScheme('light');
+
+const theme = {
+  ...DefaultTheme,
+  colors: { ...DefaultTheme.colors, background: paper.body, card: paper.body, text: paper.ink, border: paper.hair, primary: paper.ink },
+};
+
+const modalHeader = {
+  headerStyle: { backgroundColor: paper.body },
+  headerShadowVisible: false,
+  headerTitleStyle: { fontFamily: font.title, fontSize: 17, color: paper.ink },
+  contentStyle: { backgroundColor: paper.body },
+};
+
+/** WebUntis + Gmail refresh-on-open: on launch and every time the app is opened again (back from the background). A sync still
+ * running is joined, not doubled (both syncs are single-flight). */
+function UntisAutoSync() {
+  const db = useSQLiteContext();
+  useEffect(() => {
+    const run = () => {
+      syncUntis(db).catch(() => {}); // the outcome is saved and shown on the WebUntis screen
+      syncGmail(db).catch(() => {}); // only mail new since last time; outcome shown on Today and the Gmail screen
+    };
+    run();
+    let prev = AppState.currentState;
+    // background → active is an open; inactive → active (Control Center, a call banner) is not
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && prev === 'background') run();
+      prev = s;
+    });
+    return () => sub.remove();
+  }, [db]);
+  return null;
+}
+
+export default function RootLayout() {
+  const [fontsLoaded] = useFonts({ InterTight_500Medium, InterTight_600SemiBold, InterTight_700Bold, SpaceGrotesk_500Medium, SpaceGrotesk_700Bold, Doto_900Black: require('../../assets/fonts/doto-black-aio.ttf') }); // Doto with a boxier 0 (scripts/patch_doto.py)
+  const [permsAsked, setPermsAsked] = useState(false);
+
+  // Ask for calendar + notification access once, before any screen reads the calendar.
+  useEffect(() => {
+    Promise.allSettled([
+      requestCalendarAccess().then(async (ok) => {
+        if (ok) await ensurePlannerCalendar();
+      }),
+      requestNotificationAccess(),
+    ]).finally(() => setPermsAsked(true));
+  }, []);
+
+  if (!fontsLoaded || !permsAsked) return null;
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: paper.body }}>
+      <ThemeProvider value={theme}>
+        <SQLiteProvider databaseName="planner.db" onInit={migrate}>
+          <StatusBar style="dark" />
+          <Stack screenOptions={{ contentStyle: { backgroundColor: paper.body } }}>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="task" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="workout" options={{ presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
+            <Stack.Screen name="workout-finish" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="history/[id]" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
+            <Stack.Screen name="body" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
+            <Stack.Screen name="stats" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
+            <Stack.Screen name="food-stats" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
+            <Stack.Screen name="routine" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="exercises" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="exercise/[id]" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
+            <Stack.Screen name="food-goal" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="food-add" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="food-portion" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="food-edit" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="food-confirm" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="food-meal" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="food-scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+            <Stack.Screen name="food-photo" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+            <Stack.Screen name="recipe" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="calendars" options={{ presentation: 'modal', title: 'Calendars', ...modalHeader }} />
+            <Stack.Screen name="webuntis" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="gmail" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="school-week" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
+          </Stack>
+          <UndoToast />
+          <UntisAutoSync />
+        </SQLiteProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
+  );
+}

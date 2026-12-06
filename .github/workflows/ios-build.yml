@@ -1,0 +1,77 @@
+# Builds an UNSIGNED .ipa on a GitHub cloud Mac. AltStore signs it with your free Apple ID on install.
+# Run it from GitHub: Actions → "iOS build" → Run workflow → pick development or release.
+name: iOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: development = live-reloads from your PC; release = standalone app
+        type: choice
+        options: [development, release]
+        default: development
+
+jobs:
+  build:
+    runs-on: macos-latest # Apple-chip Macs; Intel images top out at Xcode 26.3, too old for Expo SDK 58
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      # Use the newest installed Xcode 26 (iOS 26 SDK: Liquid Glass, RN 0.88); some images default to Xcode 16.
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+
+      - run: npm ci
+
+      # AltStore re-signs with your Apple ID and renames App Groups per account, listing the real ones under ALTAppGroups in
+      # Info.plist. expo-widgets shares the Live Activity layout through its App Group, so make it read that name first.
+      - name: Let expo-widgets find the App Group AltStore assigns
+        run: |
+          F=node_modules/expo-widgets/ios/WidgetsStorage.swift
+          grep -q 'forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String' "$F"
+          sed -i '' 's|Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String|(Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String])?.first ?? Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String|' "$F"
+          grep -n ALTAppGroups "$F"
+
+      # Lock screen keys: swap in the card the app prepared for each key at once, and keep the app awake while its JS saves the tap.
+      - name: Apply Live Activity taps natively
+        run: python3 scripts/ios/live-activity-tap.py
+
+      - name: Generate native iOS project
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Build app without code signing
+        run: |
+          CONFIG=$([ "${{ inputs.profile }}" = "release" ] && echo Release || echo Debug)
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration "$CONFIG" \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir Payload
+          cp -R build/Build/Products/"$CONFIG"-iphoneos/*.app Payload/
+          # Ad-hoc sign with the entitlements (App Group), extensions first: AltStore copies them when it re-signs.
+          APP=$(ls -d Payload/*.app | head -1)
+          for EXT in "$APP"/PlugIns/*.appex; do
+            [ -e "$EXT" ] || continue
+            ENT=$(find ios -name "$(basename "$EXT" .appex).entitlements" | head -1)
+            codesign --force --sign - ${ENT:+--entitlements "$ENT"} "$EXT"
+          done
+          ENT=$(find ios -maxdepth 2 -name "$SCHEME.entitlements" | head -1)
+          codesign --force --sign - ${ENT:+--entitlements "$ENT"} "$APP"
+          codesign -d --entitlements - "$APP" || true
+          zip -qry "AIOPlanner-${{ inputs.profile }}.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIOPlanner-${{ inputs.profile }}
+          path: AIOPlanner-${{ inputs.profile }}.ipa
+          retention-days: 14

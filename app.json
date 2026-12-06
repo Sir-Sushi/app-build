@@ -1,0 +1,64 @@
+{
+  "expo": {
+    "name": "AIO Planner",
+    "slug": "aio-planner",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.aioplanner.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#161616",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "AIO Planner shows your iCloud and Google events and adds workouts, meals and study sessions to your calendar."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "AIO Planner uses the camera to scan food barcodes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-router",
+      "expo-font",
+      "expo-widgets",
+      "expo-asset",
+      "expo-secure-store",
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.439463955407-23k83pfmmcd34l28rg8cc8tmh0lt6v1l"
+        }
+      ]
+    ],
+    "scheme": "aioplanner",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
