@@ -161,7 +161,8 @@ export const mealSlots = async (db: SQLiteDatabase, date: string) => (await getS
 export async function plannedMeals(db: SQLiteDatabase, date: string) {
   const [rows, eaten, slots] = await Promise.all([
     db.getAllAsync<FoodLog>('SELECT * FROM food_logs WHERE date=? AND planned=1 ORDER BY time, id', date),
-    db.getAllAsync<{ meal: string }>('SELECT DISTINCT meal FROM food_logs WHERE date=? AND planned=0', date),
+    // a supplement's food (a shake) doesn't count as having eaten the meal
+    db.getAllAsync<{ meal: string }>('SELECT DISTINCT meal FROM food_logs WHERE date=? AND planned=0 AND id NOT IN (SELECT food_log_id FROM supplement_logs WHERE food_log_id IS NOT NULL)', date),
     mealSlots(db, date),
   ]);
   const byMeal = new Map<string, FoodLog[]>();

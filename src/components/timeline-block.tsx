@@ -39,7 +39,7 @@ const lift = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 const tick = () => Haptics.selectionAsync();
 const thud = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Rigid);
 
-const KIND_LABEL = { meal: 'Meal', workout: 'Workout', homework: 'Homework', study: 'Study', task: 'Task', event: 'Event' } as const;
+const KIND_LABEL = { meal: 'Meal', workout: 'Workout', homework: 'Homework', study: 'Study', task: 'Task', event: 'Event', supplement: 'Supplement' } as const;
 
 
 type Props = {

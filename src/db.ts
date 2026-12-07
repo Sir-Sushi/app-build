@@ -211,6 +211,33 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => Promise<void>))[] = [
   'ALTER TABLE tasks ADD COLUMN deadline TEXT;',
   // v12: 1 = a planned food the scheduler chose (it may replace it); NULL = logged or planned by hand
   'ALTER TABLE food_logs ADD COLUMN auto INTEGER;',
+  // v13: supplements. anchor: breakfast | lunch | pre | post | dinner | bedtime | time (then `time` HH:MM). days: bitmask by
+  // Date.getDay() (Sunday = bit 0). A linked food (with grams per dose) is logged to food_logs when ticked, so it counts in macros.
+  `
+  CREATE TABLE supplements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    dose REAL NOT NULL,
+    unit TEXT NOT NULL,
+    anchor TEXT NOT NULL,
+    time TEXT,
+    days INTEGER NOT NULL DEFAULT 127,
+    food_id INTEGER REFERENCES foods(id) ON DELETE SET NULL,
+    grams REAL,
+    position INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created TEXT NOT NULL             -- YYYY-MM-DD: not due (or missed) before this day
+  );
+  CREATE TABLE supplement_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplement_id INTEGER NOT NULL REFERENCES supplements(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,               -- YYYY-MM-DD
+    taken_at TEXT NOT NULL,           -- ISO
+    food_log_id INTEGER,              -- the food_logs row it created, if any
+    UNIQUE (supplement_id, date)
+  );
+  CREATE INDEX supplement_logs_date ON supplement_logs(date);
+  `,
 ];
 
 export async function getSetting<T>(db: SQLiteDatabase, key: string, fallback: T): Promise<T> {

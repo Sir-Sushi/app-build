@@ -199,6 +199,7 @@ export const updateSet = (db: SQLiteDatabase, id: number, v: Partial<Pick<WSet, 
   if (!keys.length) return Promise.resolve();
   return db.runAsync(`UPDATE workout_sets SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => v[k] ?? null), id);
 };
+export const getSet = (db: SQLiteDatabase, id: number) => db.getFirstAsync<WSet>('SELECT * FROM workout_sets WHERE id=?', id);
 export const setDone = (db: SQLiteDatabase, id: number, done: boolean) =>
   db.runAsync('UPDATE workout_sets SET done=?, done_at=? WHERE id=?', done ? 1 : 0, done ? new Date().toISOString() : null, id);
 export const deleteSet = (db: SQLiteDatabase, id: number) => db.runAsync('DELETE FROM workout_sets WHERE id=?', id);

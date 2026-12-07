@@ -3,13 +3,15 @@ import { useFocusEffect } from 'expo-router';
 import { Stack } from 'expo-router/stack';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
+import { ChartScrollView } from '@/components/chart-touch';
+import { LineChart } from '@/components/line-chart';
 import { PaperTitle, SectionHead } from '@/components/section-head';
 import { SwipeRow } from '@/components/swipe-row';
 import { BODY_KINDS, bodyLogs, deleteBodyLog, latestBody, logBody, type BodyLog } from '@/gym';
 import { fmtShortDay, fromYmd, ymd } from '@/lib/dates';
 import { fmtKg } from '@/lib/lifting';
-import { font, keys, keyText, orange, paper, radius, space, type } from '@/lib/theme';
+import { font, keys, keyText, paper, radius, space, type } from '@/lib/theme';
 
 /** Body weight, body fat and measurements: latest of each, and a chart + history for the selected one. */
 export default function Body() {
@@ -46,15 +48,13 @@ export default function Body() {
       'decimal-pad',
     );
 
-  const chart = history.slice(0, 14).reverse();
-  const lo = Math.min(...chart.map((c) => c.value));
-  const hi = Math.max(...chart.map((c) => c.value));
+  const chart = history.slice(0, 30).reverse();
   const change = history.length > 1 ? history[0].value - history[history.length - 1].value : 0;
 
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
-      <ScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
         <PaperTitle
           title="Body"
           left={latest.weight ? `${fmtKg(latest.weight.value)} kg, ${fmtShortDay(fromYmd(latest.weight.date))}` : 'Nothing logged yet'}
@@ -88,17 +88,8 @@ export default function Body() {
         {chart.length > 1 ? (
           <>
             <SectionHead title="Trend" meta={`${change > 0 ? '+' : ''}${fmtKg(change)} ${meta.unit} over ${history.length} entries`} />
-            <View accessible accessibilityLabel={`${meta.label} trend, latest ${fmtKg(chart[chart.length - 1].value)} ${meta.unit}`} style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 140, paddingHorizontal: space.l }}>
-              {chart.map((c, i) => {
-                const h = hi > lo ? 20 + ((c.value - lo) / (hi - lo)) * 80 : 60; // bars start at 20 px so small changes stay visible
-                return (
-                  <View key={c.id} style={{ flex: 1, alignItems: 'center', gap: 4 }}>
-                    <Text style={{ ...type.caps, fontSize: 11, letterSpacing: 0 }}>{fmtKg(c.value)}</Text>
-                    <View style={{ width: '100%', height: h, borderRadius: 4, backgroundColor: i === chart.length - 1 ? orange.base : paper.ink }} />
-                    <Text style={{ ...type.caps, fontSize: 11, letterSpacing: 0 }}>{`${fromYmd(c.date).getDate()}.${fromYmd(c.date).getMonth() + 1}`}</Text>
-                  </View>
-                );
-              })}
+            <View style={{ paddingHorizontal: space.l }}>
+              <LineChart values={chart.map((c) => c.value)} labels={chart.map((c) => `${fromYmd(c.date).getDate()}.${fromYmd(c.date).getMonth() + 1}`)} unit={meta.unit} height={140} per="entries" />
             </View>
           </>
         ) : null}
@@ -116,7 +107,7 @@ export default function Body() {
             </SwipeRow>
           </View>
         ))}
-      </ScrollView>
+      </ChartScrollView>
     </>
   );
 }

@@ -20,7 +20,7 @@ export default function Tasks() {
   const sections = all?.map((s) => ({ ...s, data: s.data.filter((t) => !hidden.has(taskKey(t))) })).filter((s) => s.data.length) ?? null;
 
   const reload = useCallback(async () => {
-    const [open, done] = await Promise.all([openTasks(db), recentDone(db)]);
+    const [open, done] = await Promise.all([openTasks(db), recentDone(db, ymd(new Date()))]);
     const today = ymd(new Date());
     const week = ymd(addDays(new Date(), 7));
     const by = (f: (t: Task) => boolean): Task[] => open.filter(f);

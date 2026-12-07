@@ -89,6 +89,7 @@ export default function RootLayout() {
             <Stack.Screen name="exercises" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="exercise/[id]" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="food-goal" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="supplement" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="food-add" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="food-portion" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="food-edit" options={{ presentation: 'modal', ...modalHeader }} />

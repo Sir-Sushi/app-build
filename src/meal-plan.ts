@@ -92,10 +92,14 @@ export async function planMeals(db: SQLiteDatabase, days: Date[], lessons: (d: D
   for (const d of days) {
     const date = ymd(d);
     const logs = await dayLogs(db, date);
-    const auto = logs.filter((l) => l.planned === 1 && l.auto === 1);
-    const fixed = logs.filter((l) => !auto.includes(l)); // eaten, or planned by hand
+    // the plan's meals already past stay as they were (the Day keeps showing them); only what's ahead is planned again
+    const past = (time: string | null) => !!time && new Date(`${date}T${time}`).getTime() <= now;
+    const auto = logs.filter((l) => l.planned === 1 && l.auto === 1 && !past(l.time));
+    const fixed = logs.filter((l) => !(l.planned === 1 && l.auto === 1)); // eaten, or planned by hand
     old.push(...auto);
-    const taken = new Set(fixed.map((l) => l.meal));
+    // a ticked supplement (a shake) counts toward the day but leaves its meal open: the meal shrinks instead (decided 2026-12-08)
+    const supp = new Set((await db.getAllAsync<{ id: number }>('SELECT food_log_id AS id FROM supplement_logs WHERE date = ? AND food_log_id IS NOT NULL', date)).map((r) => r.id));
+    const taken = new Set(fixed.filter((l) => !supp.has(l.id)).map((l) => l.meal));
     const slots = mealTimes(d, lessons(d), gym(d));
     const ahead = slots.filter((s) => s.at > now && !taken.has(s.meal));
     const left = sum(fixed);
@@ -110,8 +114,13 @@ export async function planMeals(db: SQLiteDatabase, days: Date[], lessons: (d: D
   }
   // when to eat, with each meal's aim (Today and Food show these even before there's enough data to suggest food)
   const slots: Record<string, MealPlanSlot[]> = {};
-  for (const p of plans) (slots[p.date] ??= []).push({ meal: p.meal, time: fmtTime(new Date(p.at)), ...p.target });
   const oldSlots = await getSetting<Record<string, MealPlanSlot[]>>(db, MEAL_SLOTS_KEY, {});
+  for (const d of days) {
+    const date = ymd(d);
+    const kept = (oldSlots[date] ?? []).filter((x) => new Date(`${date}T${x.time}`).getTime() <= now && !plans.some((p) => p.date === date && p.meal === x.meal));
+    if (kept.length) slots[date] = kept; // past slots keep their time and aim
+  }
+  for (const p of plans) (slots[p.date] ??= []).push({ meal: p.meal, time: fmtTime(new Date(p.at)), ...p.target });
   const slotsChanged = JSON.stringify(oldSlots) !== JSON.stringify(slots);
   if (slotsChanged) await setSetting(db, MEAL_SLOTS_KEY, slots);
   if (!suggest) {

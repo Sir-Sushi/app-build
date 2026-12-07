@@ -3,7 +3,7 @@
 // Placement is plain arithmetic (src/lib/schedule.ts); Gemini only estimates durations, priorities and study sessions, once each.
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { askGemini } from '@/ai';
-import { AUTO_TAG, ROUTINE_TAG, createPlannerEvent, deleteEventById, listVisibleEvents, routineIdOf } from '@/calendar';
+import { AUTO_TAG, ROUTINE_TAG, WORKOUT_TAG, createPlannerEvent, deleteEventById, listVisibleEvents, routineIdOf } from '@/calendar';
 import { getSetting, setSetting } from '@/db';
 import { getAiKey, plannedMeals } from '@/food';
 import { addDays, addMinutes, fromYmd, startOfDay, startOfWeek, ymd } from '@/lib/dates';
@@ -12,6 +12,7 @@ import { changedWithUndo } from '@/lib/undo';
 import { moveTask, openTasks, type Task } from '@/tasks';
 import { lessonsBetween, type Lesson } from '@/webuntis';
 import { planMeals } from '@/meal-plan';
+import { syncSupplementReminders } from '@/supplements';
 
 const HORIZON_DAYS = 7; // today + 6
 const EXAM_AHEAD_DAYS = 21; // as far as WebUntis is synced
@@ -38,6 +39,7 @@ let running: Promise<void> | null = null;
 export function runScheduler(db: SQLiteDatabase) {
   running ??= run(db)
     .catch((e) => console.log(`[scheduler] ${String(e)}`))
+    .then(() => syncSupplementReminders(db)) // meals or the gym may have moved: supplement reminders follow
     .finally(() => {
       running = null;
     });
@@ -265,10 +267,18 @@ async function run(db: SQLiteDatabase) {
     await db.runAsync('INSERT INTO routines (name, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM routines))', part);
     routines = await db.getAllAsync<{ id: number; name: string }>('SELECT id, name FROM routines ORDER BY position, id');
   }
-  const done = await db.getAllAsync<{ start: string; name: string }>('SELECT start, name FROM workouts WHERE start >= ?', weekStart.toISOString());
+  const done = await db.getAllAsync<{ start: string; end: string | null; name: string }>('SELECT start, end, name FROM workouts WHERE start >= ?', weekStart.toISOString());
+  // planned gym slots (yours or the scheduler's) on a day you finished a workout at another time are replaced by it: they go.
+  // One that is over with no workout that day was missed: it stays on the calendar, but its part is planned again this week.
+  const slots = timed.filter((e) => e.event.notes?.includes(ROUTINE_TAG) && !e.event.notes.includes(WORKOUT_TAG) && !autoEvents.includes(e));
+  const liftedOn = (e: (typeof slots)[number], finished: boolean) => done.some((w) => (!finished || w.end) && ymd(new Date(w.start)) === ymd(new Date(e.event.startDate)));
+  const replaced = slots.filter((e) => e.own && liftedOn(e, true));
+  const missed = slots.filter((e) => new Date(e.event.endDate).getTime() < now && !liftedOn(e, false));
+  for (const e of replaced) await deleteEventById(e.event.id);
+  if (replaced.length) log('replaced gym slots', replaced.map((e) => `${e.event.title} @ ${fmt(new Date(e.event.startDate).getTime())}`));
   const fixed = [
     ...done.map((w) => ({ day: ymd(new Date(w.start)), name: w.name })),
-    ...timed.filter((e) => e.event.notes?.includes(ROUTINE_TAG) && !autoEvents.includes(e)).map((e) => ({ day: ymd(new Date(e.event.startDate)), name: e.event.title })),
+    ...slots.filter((e) => !replaced.includes(e) && !missed.includes(e)).map((e) => ({ day: ymd(new Date(e.event.startDate)), name: e.event.title })),
   ];
   const wanted: { day: string; routineId: number; name: string }[] = [];
   for (let ws = weekStart; ws < end; ws = addDays(ws, 7)) {
@@ -329,7 +339,7 @@ async function run(db: SQLiteDatabase) {
 
   const changed = undoTasks.length + Math.max(created.length, droppedEvents.length);
   const unfit = unplaced.filter((k) => byKey.has(k)).length;
-  if (mealsChanged && !changed) listeners.forEach((cb) => cb()); // meals change quietly: no toast every time you eat off-plan
+  if ((mealsChanged || replaced.length) && !changed) listeners.forEach((cb) => cb()); // meals change quietly: no toast every time you eat off-plan
   if (changed) {
     listeners.forEach((cb) => cb());
     const msg = `Planned ${changed} ${changed === 1 ? 'block' : 'blocks'}${unfit ? ` · ${unfit} didn’t fit` : ''}`;

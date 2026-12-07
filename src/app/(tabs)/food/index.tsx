@@ -11,12 +11,16 @@ import { HeaderButton } from '@/components/header-button';
 import { KeyRow } from '@/components/key-row';
 import { Led } from '@/components/led';
 import { MealKeys } from '@/components/meal-keys';
+import { MealPlanPanel } from '@/components/meal-plan-panel';
 import { PaperTitle, SectionHead } from '@/components/section-head';
+import { SupplementSection } from '@/components/supplement-section';
 import { WaterGauge } from '@/components/water-gauge';
-import { adaptiveSuggestion, dayLogs, deleteLog, mealSlots, type MealPlanSlot, getProfile, getTargets, getWaterGoal, saveGoal, setWater as saveWater, waterOn, type FoodLog } from '@/food';
+import { adaptiveSuggestion, dayLogs, deleteLog, mealSlots, plannedMeals, type MealPlanSlot, getProfile, getTargets, getWaterGoal, saveGoal, setWater as saveWater, waterOn, type FoodLog } from '@/food';
 import { fmtShortDay, sameDay, ymd } from '@/lib/dates';
 import { MEALS, sum, type Profile, type Targets } from '@/lib/nutrition';
 import { onDeleteCommitted, deleteWithUndo, useUndo } from '@/lib/undo';
+import { onScheduled } from '@/scheduler';
+import { onSupplementsChanged } from '@/supplements';
 import { font, keys, keyText, orange, paper, radius, space, type } from '@/lib/theme';
 
 const NO_DAYS = new Set<string>();
@@ -32,13 +36,15 @@ export default function Food() {
   const [water, setWater] = useState({ ml: 0, goal: 3000, date: '' });
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
   const [slots, setSlots] = useState<MealPlanSlot[]>([]); // when to eat and how much, from the scheduler
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof plannedMeals>>>([]); // the day's planned meals, for the Plan panel
   const [meal, setMeal] = useState<string>(currentMeal); // the meal the keys and the list below act on
   const { hidden } = useUndo();
   const date = ymd(day);
 
   const reload = useCallback(async () => {
-    const [l, t, p, ml, goal, sl] = await Promise.all([dayLogs(db, date), getTargets(db), getProfile(db), waterOn(db, date), getWaterGoal(db), mealSlots(db, date)]);
+    const [l, t, p, ml, goal, sl, pm] = await Promise.all([dayLogs(db, date), getTargets(db), getProfile(db), waterOn(db, date), getWaterGoal(db), mealSlots(db, date), plannedMeals(db, date)]);
     setSlots(sl);
+    setPlan(pm);
     setLogs(l);
     setTargets(t);
     setProfile(p);
@@ -51,6 +57,8 @@ export default function Food() {
     }, [reload]),
   );
   useEffect(() => onDeleteCommitted(reload), [reload]);
+  useEffect(() => onScheduled(reload), [reload]); // meals re-planned while the tab is open
+  useEffect(() => onSupplementsChanged(reload), [reload]); // a ticked shake is in the totals
 
   const shown = logs.filter((l) => !hidden.has(`f${l.id}`));
   const eaten = sum(shown.filter((l) => !l.planned));
@@ -101,6 +109,8 @@ export default function Food() {
         targets={targets}
         planned={plannedCount}
       />
+
+      <MealPlanPanel date={date} planned={plan} eaten={shown.filter((l) => !l.planned)} now={new Date()} />
 
       {/* the day's meals on a rail: each row logs straight into its meal with +, tapping a row opens its foods and keys */}
       <SectionHead title="Meals" meta={`${Math.round(eaten.kcal)} kcal eaten`} />
@@ -258,6 +268,8 @@ export default function Food() {
           );
         })}
       </View>
+
+      <SupplementSection date={date} />
 
       {!targets ? (
         <View style={{ marginTop: space.l }}>

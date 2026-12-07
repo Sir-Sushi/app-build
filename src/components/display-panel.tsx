@@ -18,8 +18,8 @@ const SLOT: Record<Slot, string> = {
   cancelled: 'transparent', // drawn as a dim ring
 };
 // which colour a half hour takes when several things share it
-const DOT_ORDER = ['workout', 'study', 'homework', 'meal', 'task', 'event'] as const satisfies readonly DayKind[];
-const LEGEND = { school: 'School', workout: 'Gym', study: 'Study', homework: 'Homework', meal: 'Meals', task: 'Tasks', event: 'Events' } as const;
+const DOT_ORDER = ['workout', 'study', 'homework', 'meal', 'supplement', 'task', 'event'] as const satisfies readonly DayKind[];
+const LEGEND = { school: 'School', workout: 'Gym', study: 'Study', homework: 'Homework', meal: 'Meals', supplement: 'Supplements', task: 'Tasks', event: 'Events' } as const;
 const caps = { fontFamily: font.caps, fontSize: 12, letterSpacing: 1.5, color: paper.displayText, textTransform: 'uppercase' as const };
 const clock = { fontFamily: font.dot, fontSize: 72, lineHeight: 78 };
 

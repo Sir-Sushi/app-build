@@ -201,23 +201,25 @@ export function markSchoolWork(lessons: SchoolLesson[], homeworks: UntisHomework
     }
     // only the exam's subject is the exam
     const own = over.filter((l) => sameSubject(l, ex.subject!));
+    // the exam list also has other courses' exams (another group of the subject): none of your lessons of it in that time, not yours
+    if (!own.length) continue;
     for (const l of own) l.exam = name;
     const foreign = over.filter((l) => !own.includes(l));
     if (!foreign.length) continue;
     // it also runs over lessons of other subjects: one exam block for the whole exam time takes their slots (it outranks
     // them in topOfSlots, so they end up under "+1") and absorbs the subject's own periods
-    // the subject's names, room and teacher from one of its lessons (any day), else just the exam's subject code
-    const model = own[0] ?? lessons.find((l) => sameSubject(l, ex.subject!));
+    // the subject's names, room and teacher from its lesson
+    const model = own[0];
     const block: SchoolLesson = {
       ...foreign[0],
-      subject: model?.subject ?? ex.subject,
-      short: model?.short ?? ex.subject,
+      subject: model.subject,
+      short: model.short,
       start: new Date(from),
       end: new Date(to),
       period: '',
-      room: ex.room ?? model?.room ?? '',
+      room: ex.room ?? model.room,
       wasRoom: '',
-      teacher: model?.teacher ?? '',
+      teacher: model.teacher,
       state: null,
       tag: null,
       notes: '',
@@ -234,7 +236,11 @@ export function markSchoolWork(lessons: SchoolLesson[], homeworks: UntisHomework
 /** "M  G1" matches "M G1", "m" and "Mathematik" (the subject's short or long name; extra words like the group don't count). */
 const words = (x: string) => norm(x).split(/\s+/);
 const sameSubject = (l: SchoolLesson, subject: string) =>
-  [l.short, l.subject].some((n) => n && (words(n).join(' ') === words(subject).join(' ') || words(n)[0] === words(subject)[0]));
+  [l.short, l.subject].some((n) => {
+    const [a, b] = [words(n ?? ''), words(subject)];
+    // "EK L1" and "EK L2" are different courses; "EK" matches either
+    return !!n && (a.join(' ') === b.join(' ') || (a[0] === b[0] && (a.length === 1 || b.length === 1)));
+  });
 
 /**
  * The day Today's School section shows: today while a lesson that isn't cancelled is still running or to come, else the next

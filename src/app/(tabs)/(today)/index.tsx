@@ -16,6 +16,7 @@ import { dayItems, deleteItem, focusItem } from '@/lib/day-items';
 import { orange, paper, space, type } from '@/lib/theme';
 import { onDeleteCommitted } from '@/lib/undo';
 import { useDayData } from '@/lib/use-day-data';
+import { setTaken } from '@/supplements';
 import { moveOverdueToToday, setDone as setTaskDone } from '@/tasks';
 
 export default function Today() {
@@ -31,7 +32,7 @@ export default function Today() {
     };
   }, []);
 
-  const { events, tasks, meals, lessons, error, reload } = useDayData(now);
+  const { events, tasks, meals, supplements, lessons, error, reload } = useDayData(now);
   useEffect(() => onDeleteCommitted(reload), [reload]); // a task added from Mail appears once its undo window ends
   const today = ymd(now);
   const items = dayItems(
@@ -39,6 +40,7 @@ export default function Today() {
     tasks.filter((t) => t.start && t.due === today),
     meals,
     now,
+    supplements,
   );
   const focus = focusItem(items, now);
   const todo = tasks.filter((t) => !t.start || (t.due !== today && !t.done));
@@ -84,6 +86,7 @@ export default function Today() {
           now={now}
           onPress={(it) => {
             if (it.task) return setTaskDone(db, it.task, !it.task.done).then(reload); // tap ticks a task off
+            if (it.supplement) return setTaken(db, it.supplement, !it.supplement.log); // and a supplement
             if (it.meal) return router.push({ pathname: it.meal.items.length ? '/food-confirm' : '/food-add', params: { date: today, meal: it.meal.meal } }); // nothing planned yet: log it
             const ev = it.event!;
             const routineId = routineIdOf(ev.notes);
@@ -94,9 +97,9 @@ export default function Today() {
               if (i === 1) openEvent(ev).then(reload);
             });
           }}
-          onLongPress={(it) => router.push({ pathname: '/task', params: { id: it.task!.id } })}
+          onLongPress={(it) => (it.supplement ? router.push({ pathname: '/supplement', params: { id: it.supplement.id } }) : router.push({ pathname: '/task', params: { id: it.task!.id } }))}
           onDelete={(it) => deleteItem(db, it)}
-          onToggle={(it, v) => setTaskDone(db, it.task!, v).then(reload)}
+          onToggle={(it, v) => (it.supplement ? setTaken(db, it.supplement, v) : setTaskDone(db, it.task!, v).then(reload))}
         />
       ) : (
         <Text style={{ ...type.small, paddingHorizontal: space.l }}>Nothing planned today. Tap + Add, or hold a time in the Calendar tab.</Text>

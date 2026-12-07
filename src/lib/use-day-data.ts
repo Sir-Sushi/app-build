@@ -6,6 +6,7 @@ import { addDays, startOfDay, ymd } from '@/lib/dates';
 import { onDeleteCommitted, useUndo } from '@/lib/undo';
 import { plannedMeals } from '@/food';
 import { onScheduled } from '@/scheduler';
+import { dueOn, onSupplementsChanged, type DueSupplement } from '@/supplements';
 import { tasksForDay, type Task } from '@/tasks';
 import { lessonsForDay, onUntisSynced, type Lesson } from '@/webuntis';
 
@@ -23,6 +24,7 @@ export function useDayData(day: Date) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [meals, setMeals] = useState<PlannedMeal[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [supplements, setSupplements] = useState<DueSupplement[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const key = ymd(day);
@@ -40,6 +42,7 @@ export function useDayData(day: Date) {
         plannedMeals(db, key),
         lessonsForDay(db, key),
       ]);
+      setSupplements(await dueOn(db, key).catch(() => []));
       setEvents(ev);
       setTasks(ts);
       setMeals(ms);
@@ -54,6 +57,7 @@ export function useDayData(day: Date) {
   useEffect(() => onDeleteCommitted(reload), [reload]);
   useEffect(() => onUntisSynced(reload), [reload]);
   useEffect(() => onScheduled(reload), [reload]);
+  useEffect(() => onSupplementsChanged(reload), [reload]);
 
   useFocusEffect(
     useCallback(() => {
@@ -65,6 +69,7 @@ export function useDayData(day: Date) {
     events: events.filter((e) => !hidden.has(eventKey(e.event))),
     tasks: tasks.filter((t) => !hidden.has(taskKey(t))),
     meals,
+    supplements: supplements.filter((s) => !hidden.has(`s${s.id}`)),
     lessons,
     error,
     loading,

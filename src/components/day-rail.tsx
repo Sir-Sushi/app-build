@@ -8,7 +8,7 @@ import type { DayItem } from '@/lib/day-items';
 import { font, keys, kindColors, orange, paper, radius, space, type } from '@/lib/theme';
 
 const BADGE = 30;
-const KIND_LABEL = { meal: 'Meal', workout: 'Workout', homework: 'Homework', study: 'Study', task: 'Task', event: 'Event' } as const;
+const KIND_LABEL = { meal: 'Meal', workout: 'Workout', homework: 'Homework', study: 'Study', task: 'Task', event: 'Event', supplement: 'Supplement' } as const;
 
 const gapText = (ms: number) => {
   const m = Math.round(ms / 60000);
@@ -46,13 +46,14 @@ export function DayRail({
         const k = kindColors[it.kind];
         const on = it === focus;
         const live = !!(it.start && it.end && it.start <= now && it.end > now);
-        const past = !!(it.end && it.end <= now) || !!it.task?.done;
+        // a missed slot or an untaken supplement stays at full strength: it still needs doing
+        const past = it.supplement ? !!it.supplement.log : !it.missed && (!!(it.end && it.end <= now) || !!it.task?.done); // a missed slot stays at full strength: it needs doing
         const first = i === 0;
         const last = i === items.length - 1;
         const row = (
           <Pressable
             onPress={() => onPress(it)}
-            onLongPress={it.task ? () => onLongPress(it) : undefined}
+            onLongPress={it.task || it.supplement ? () => onLongPress(it) : undefined}
             accessibilityRole="button"
             accessibilityLabel={[it.start ? fmtTime(it.start) : 'All day', KIND_LABEL[it.kind], it.title, it.sub, live ? 'now' : on ? 'next' : null, past ? 'over' : null].filter(Boolean).join(', ')}
             accessibilityHint={it.editable ? 'Swipe left to delete' : undefined}
@@ -105,6 +106,7 @@ export function DayRail({
                 </Text>
               </View>
               {it.task ? <TaskCheck value={!!it.task.done} onChange={(v) => onToggle(it, v)} label={`Done: ${it.title}`} /> : null}
+              {it.supplement ? <TaskCheck value={!!it.supplement.log} onChange={(v) => onToggle(it, v)} label={`Taken: ${it.title}`} /> : null}
             </View>
           </Pressable>
         );

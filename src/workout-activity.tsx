@@ -24,6 +24,7 @@ import type { LiveActivity, LiveActivityEnvironment, LiveActivityFactory } from 
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
 import { activeWorkout, setRestUntil, shiftRest } from '@/gym';
+import { cancelNotification, scheduleAt } from '@/notifications';
 
 /** What the lock screen shows during a workout. Times are epoch ms (props travel as JSON). */
 export type WorkoutActivityProps = {
@@ -36,7 +37,7 @@ export type WorkoutActivityProps = {
   restSec?: number; // in next.tick: the rest starts when the key is tapped
   thumb?: string | null; // the exercise's picture, a file in the shared App Group folder (src/lib/island-thumb.ts)
   sets?: string; // "1/3": the set to log, of this exercise's sets
-  next?: Record<string, Omit<WorkoutActivityProps, 'next'>>; // each key's result, applied natively on tap (see scripts/ios/)
+  next?: Record<string, WorkoutActivityProps | { restShift: number }>; // each key's result, applied natively on tap (see scripts/ios/); restShift moves the running rest
 };
 
 // Runs in the widget extension's own runtime: only Expo UI views, nothing from outside this function.
@@ -46,7 +47,7 @@ const WorkoutActivity = (props: WorkoutActivityProps, environment: LiveActivityE
   'widget';
   const orange = '#EE5A24';
   const text = '#F2F0EA';
-  const mute = '#8C8A84';
+  const mute = '#C9C6BE'; // light enough to read on the see-through lock screen
   const key = '#2E2E2D'; // black key face
   const resting = props.restUntil != null && props.restFrom != null && !environment.isStale; // stale = the rest ran out while the app slept
   const elapsed = { lower: new Date(props.startedAt), upper: new Date(props.startedAt + 24 * 3600 * 1000) };
@@ -67,10 +68,10 @@ const WorkoutActivity = (props: WorkoutActivityProps, environment: LiveActivityE
           {picture(40)}
           <VStack alignment="leading" spacing={2}>
             <Text modifiers={[font({ size: 17, weight: 'semibold' }), foregroundStyle(text), lineLimit(1)]}>{props.exercise}</Text>
-            <Text modifiers={[font({ size: 13 }), foregroundStyle(mute), lineLimit(1)]}>{props.line}</Text>
+            <Text modifiers={[font({ size: 15, weight: 'medium' }), foregroundStyle(mute), lineLimit(1)]}>{props.line}</Text>
           </VStack>
           <Spacer />
-          <Text timerInterval={elapsed} countsDown={false} modifiers={[...mono(13, mute), frame({ width: 64, alignment: 'trailing' })]} />
+          <Text timerInterval={elapsed} countsDown={false} modifiers={[...mono(16, text), frame({ width: 76, alignment: 'trailing' })]} />
         </HStack>
         {rest ? (
           <VStack spacing={10}>
@@ -154,10 +155,20 @@ export function showWorkoutActivity(props: WorkoutActivityProps) {
   }, 250);
 }
 
+// the lock screen card only flips from the rest to the next set when iOS gets round to re-rendering it, so the end of a rest also buzzes
+let alarm: { until: number | null; id: Promise<string | null> } = { until: null, id: Promise.resolve(null) };
+function restAlarm(until: number | null, body: string) {
+  if (alarm.until === until) return;
+  const old = alarm.id;
+  alarm = { until, id: old.then(cancelNotification).then(() => (until ? scheduleAt(new Date(until), 'Rest over', body, true) : null)).catch(() => null) };
+}
+
 async function send(props: WorkoutActivityProps) {
   const json = JSON.stringify(props);
   if (!factory || json === lastSent) return;
   lastSent = json;
+  const next = props.line.replace(/^Next: /, '');
+  restAlarm(props.restUntil, `${props.exercise} · ${next.charAt(0).toUpperCase()}${next.slice(1)}`);
   try {
     current ??= factory.getInstances()[0] ?? null;
     const stale = props.restUntil ? new Date(props.restUntil) : undefined;
@@ -172,6 +183,7 @@ export async function endWorkoutActivity() {
   if (!factory) return;
   if (pending) clearTimeout(pending);
   pending = null;
+  restAlarm(null, '');
   for (const a of factory.getInstances()) await a.end('immediate').catch(() => {});
   current = null;
   lastSent = '';
@@ -208,12 +220,8 @@ async function restTap(db: SQLiteDatabase, target: string) {
   if (w?.rest_until && target.startsWith('rest-')) {
     const until = target === 'rest-skip' ? null : shiftRest(new Date(w.rest_until).getTime(), target === 'rest-minus' ? -15 : 15);
     await setRestUntil(db, w.id, until);
+    restAlarm(until?.getTime() ?? null, 'Time for the next set');
   }
-  const shown = lastSent ? (JSON.parse(lastSent) as WorkoutActivityProps) : null;
-  const next = shown?.next?.[target];
-  if (!next) return;
-  const { restSec, ...rest } = next;
-  // same as the build's native handler: a tick's rest starts now
-  const card: WorkoutActivityProps = restSec ? { ...rest, restFrom: Date.now(), restUntil: Date.now() + restSec * 1000 } : rest;
-  send(card);
+  // the build's native handler has already swapped in the card for this key; let the next send go through even if it matches the old one
+  lastSent = '';
 }

@@ -6,7 +6,7 @@ import { ActionSheetIOS, Alert, Pressable, ScrollView, Text, TextInput, View } f
 import { ExerciseThumb } from '@/components/exercise-thumb';
 import { Glass } from '@/components/glass';
 import { HeaderButton } from '@/components/header-button';
-import { SetHeader, SetRow, setLabel } from '@/components/set-row';
+import { KeypadDone, SetHeader, SetRow, setLabel } from '@/components/set-row';
 import { DEFAULT_REST_SEC, getExercise, getRoutine, listFolders, saveRoutine, type Folder, type RoutineExercise, type TargetSet } from '@/gym';
 import { fmtDuration } from '@/lib/lifting';
 import { pickRest, pickType } from '@/lib/gym-sheets';
@@ -81,7 +81,7 @@ export default function RoutineEditor() {
           headerRight: () => <HeaderButton label={saving ? 'Saving…' : 'Save'} filled onPress={save} />,
         }}
       />
-      <ScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ padding: space.l, gap: space.l, paddingBottom: 80 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <ScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ padding: space.l, gap: space.l, paddingBottom: 80 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
         <Glass style={{ borderRadius: radius.l }}>
           <TextInput
             value={name}
@@ -138,6 +138,7 @@ export default function RoutineEditor() {
           <Text style={{ fontFamily: font.title, fontSize: 16, color: paper.ink }}>+ Add exercises</Text>
         </Pressable>
       </ScrollView>
+      <KeypadDone />
     </>
   );
 }

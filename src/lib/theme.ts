@@ -85,6 +85,9 @@ export const lessonColors = {
 };
 
 /** Each kind of Day item: its symbol badge (face, symbol colour ≥3:1 on it) and its dot on Today's black display (≥3:1 on it). */
+/** Row washes on glass panels: the row on now/next, and a pressed row. */
+export const rowTint = { live: 'rgba(238,90,36,0.09)', pressed: 'rgba(0,0,0,0.04)' };
+
 export const kindColors = {
   meal: { face: '#DDEFE4', icon: '#2E7D57', symbol: 'fork.knife', dot: '#3FA36B' },
   workout: { face: '#5B47C9', icon: '#FFFFFF', symbol: 'dumbbell.fill', dot: '#9584F0' },
@@ -92,6 +95,7 @@ export const kindColors = {
   study: { face: orange.edge, icon: '#FFFFFF', symbol: 'graduationcap.fill', dot: '#C2552A' },
   task: { face: paper.key, icon: paper.ink, symbol: 'checklist', dot: '#6E6C67' },
   event: { face: paper.key, icon: paper.ink, symbol: 'calendar', dot: '#6E6C67' },
+  supplement: { face: '#A8336F', icon: '#FFFFFF', symbol: 'pills.fill', dot: '#E37BB0' }, // berry: white 6.2:1 on it, dot 6.9:1 on the display, badge 4.9:1 on paper
 } as const;
 
 /** Camera screens: a black ground with white text, whatever the camera shows. */

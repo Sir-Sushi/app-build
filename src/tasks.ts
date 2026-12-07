@@ -52,8 +52,9 @@ export const taskDaysBetween = (db: SQLiteDatabase, from: string, to: string) =>
 export const openTasks = (db: SQLiteDatabase) =>
   db.getAllAsync<Task>(`SELECT ${COLS} FROM tasks WHERE done = 0 ORDER BY due IS NULL, due, start IS NULL, start, id`);
 
-export const recentDone = (db: SQLiteDatabase) =>
-  db.getAllAsync<Task>(`SELECT ${COLS} FROM tasks WHERE done = 1 ORDER BY done_at DESC LIMIT 30`);
+/** Done tasks still worth seeing: due today or later (no due date: done today). Past ones drop off the list. */
+export const recentDone = (db: SQLiteDatabase, today: string) =>
+  db.getAllAsync<Task>(`SELECT ${COLS} FROM tasks WHERE done = 1 AND COALESCE(due, substr(done_at, 1, 10)) >= ? ORDER BY done_at DESC LIMIT 30`, today);
 
 export async function saveTask(db: SQLiteDatabase, input: TaskInput, id?: number) {
   // a time you give it pins the task; without one the scheduler may place it

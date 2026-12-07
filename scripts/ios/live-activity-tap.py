@@ -20,8 +20,13 @@ s = s[:j] + '''    // AIO: a tap you can feel: a system haptic sound, which may 
        let props = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
        let all = props["next"] as? [String: Any],
        var next = all[target] as? [String: Any] {
+      let now = Date().timeIntervalSince1970 * 1000
+      // -15/+15 carry only the shift: move the running rest on the card as it is
+      if let shift = next["restShift"] as? Double {
+        next = props
+        next["restUntil"] = max(now + 1000, ((props["restUntil"] as? Double) ?? now) + shift * 1000)
+      }
       if let sec = next["restSec"] as? Double {
-        let now = Date().timeIntervalSince1970 * 1000
         next["restFrom"] = now
         next["restUntil"] = now + sec * 1000
         next.removeValue(forKey: "restSec")

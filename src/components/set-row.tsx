@@ -1,11 +1,13 @@
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { useRef } from 'react';
+import { InputAccessoryView, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { SwipeRow } from '@/components/swipe-row';
 import { fmtDuration, fmtKg, type ExerciseKind, type SetType, type SetValues } from '@/lib/lifting';
 import { font, keys, keyText, orange, paper, radius, space, type } from '@/lib/theme';
 
 type Field = 'weight' | 'reps' | 'duration_sec' | 'distance_m';
+const KEYPAD = 'set-keypad';
 const COLUMNS: Record<ExerciseKind, { field: Field; label: string }[]> = {
   weight_reps: [
     { field: 'weight', label: 'kg' },
@@ -100,7 +102,7 @@ type Props = {
   prevSet?: SetValues; // last time: its values show as grey placeholders
   done?: boolean; // live mode
   onChange: (v: Partial<SetValues & { rpe: number | null }>) => void;
-  onToggleDone?: () => void; // live mode
+  onToggleDone?: (typed: Partial<SetValues>) => void; // live mode: gets what was typed but not saved yet
   onPickType: () => void;
   onDelete: () => void;
 };
@@ -108,6 +110,8 @@ type Props = {
 /** One set: type label (tap to change), previous, value fields, and ✓ in a live workout. Swipe left to delete. */
 export function SetRow({ kind, set, label, previous, prevSet, done, rpe, onChange, onToggleDone, onPickType, onDelete }: Props) {
   const live = !!onToggleDone;
+  // typed but not yet saved: a tick while the keypad is up must log these, and leaving a field untouched saves nothing
+  const typed = useRef<Partial<SetValues>>({});
   // one accent only (DESIGN.md): warm-up = orange text, drop/failure = black key, normal = light key
   const special = set.type === 'drop' || set.type === 'failure';
   const labelColor = set.type === 'warmup' ? orange.bottom : special ? keyText.black.title : paper.ink;
@@ -138,7 +142,15 @@ export function SetRow({ kind, set, label, previous, prevSet, done, rpe, onChang
           <TextInput
             key={`${c.field}-${set[c.field]}`} // re-seed when the stored value changes (e.g. prefill)
             defaultValue={show(c.field, set[c.field])}
-            onEndEditing={(e) => onChange({ [c.field]: parse(c.field, e.nativeEvent.text) })}
+            onChangeText={(t) => {
+              typed.current[c.field] = parse(c.field, t);
+            }}
+            onEndEditing={() => {
+              if (!(c.field in typed.current)) return;
+              onChange({ [c.field]: typed.current[c.field] ?? null });
+              delete typed.current[c.field];
+            }}
+            inputAccessoryViewID={KEYPAD}
             keyboardType={c.field === 'reps' ? 'number-pad' : c.field === 'duration_sec' ? 'numbers-and-punctuation' : 'decimal-pad'}
             placeholder={(prevSet && show(c.field, prevSet[c.field])) || (c.field === 'duration_sec' ? '0:00' : '0')}
             placeholderTextColor={paper.faint}
@@ -168,6 +180,7 @@ export function SetRow({ kind, set, label, previous, prevSet, done, rpe, onChang
               onChange({ rpe: e.nativeEvent.text.trim() && Number.isFinite(v) ? Math.min(10, Math.max(1, v)) : null });
             }}
             keyboardType="decimal-pad"
+            inputAccessoryViewID={KEYPAD}
             placeholder="–"
             placeholderTextColor={paper.faint}
             selectTextOnFocus
@@ -179,7 +192,10 @@ export function SetRow({ kind, set, label, previous, prevSet, done, rpe, onChang
           <Pressable
             onPress={() => {
               Haptics.impactAsync(done ? Haptics.ImpactFeedbackStyle.Light : Haptics.ImpactFeedbackStyle.Medium);
-              onToggleDone!();
+              const t = typed.current;
+              typed.current = {};
+              Keyboard.dismiss();
+              onToggleDone!(t);
             }}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: !!done }}
@@ -199,5 +215,19 @@ export function SetRow({ kind, set, label, previous, prevSet, done, rpe, onChang
         ) : null}
       </View>
     </SwipeRow>
+  );
+}
+
+/** A "Done" bar above the number pads, which have no return key. Render once per screen that has set rows. */
+export function KeypadDone() {
+  return (
+    <InputAccessoryView nativeID={KEYPAD}>
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', backgroundColor: paper.body, borderTopWidth: 1, borderTopColor: paper.hair, paddingHorizontal: space.l }}>
+        <Pressable onPress={() => Keyboard.dismiss()} accessibilityRole="button" accessibilityLabel="Hide keypad" style={({ pressed }) => ({ minWidth: 64, height: 44, alignItems: 'flex-end', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+          {/* orange.edge: 4.7:1 on paper (orange.bottom is only 3.5:1) */}
+          <Text style={{ fontFamily: font.title, fontSize: 16, color: orange.edge }}>Done</Text>
+        </Pressable>
+      </View>
+    </InputAccessoryView>
   );
 }

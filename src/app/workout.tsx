@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Pressable, ScrollView, Text, Vibration, View } from 'react-native';
+import { ActionSheetIOS, Alert, Modal, Pressable, ScrollView, Text, Vibration, View } from 'react-native';
 import Animated, { FadeInDown, FadeInUp, FadeOutDown, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
@@ -11,7 +11,7 @@ import { HeaderButton } from '@/components/header-button';
 import { MuscleMap } from '@/components/muscle-map';
 import { Glass } from '@/components/glass';
 import { Led } from '@/components/led';
-import { SetHeader, SetRow, previousText, setLabel, setText } from '@/components/set-row';
+import { KeypadDone, SetHeader, SetRow, previousText, setLabel, setText } from '@/components/set-row';
 import {
   activeWorkout,
   addExercises,
@@ -21,6 +21,7 @@ import {
   discardWorkout,
   exerciseRecords,
   getRoutine,
+  getSet,
   getWorkout,
   insertWarmups,
   loadFromCounts,
@@ -48,7 +49,7 @@ import { islandThumb } from '@/lib/island-thumb';
 import { nextSet } from '@/lib/next-set';
 import { pickExercises } from '@/lib/picker';
 import { colors, font, keys, keyText, orange, paper, radius, space, type } from '@/lib/theme';
-import { endWorkoutActivity, onWorkoutActivityTap, showWorkoutActivity } from '@/workout-activity';
+import { endWorkoutActivity, onWorkoutActivityTap, showWorkoutActivity, type WorkoutActivityProps } from '@/workout-activity';
 
 type Data = { workout: Workout; exercises: WExercise[] };
 
@@ -64,6 +65,7 @@ export default function LiveWorkout() {
   const [now, setNow] = useState(() => Date.now());
   const [pr, setPr] = useState<{ exercise: string; what: string[] } | null>(null);
   const [showRpe, setShowRpe] = useState(false);
+  const [bigMap, setBigMap] = useState(false);
   const [restTotal, setRestTotal] = useState<number | null>(null); // for the rest bar's progress; unknown after a reload
   useEffect(() => {
     getSetting(db, 'show_rpe', false).then(setShowRpe);
@@ -151,9 +153,12 @@ export default function LiveWorkout() {
     return hasValue(last) ? last : hasValue(target) ? target : undefined;
   };
 
-  const toggle = async (we: WExercise, original: WSet, i: number) => {
+  const toggle = async (we: WExercise, original: WSet, i: number, typed: Partial<SetValues> = {}) => {
     const done = !original.done;
-    let s = original;
+    // the stored row, not this render's copy: a field saved on the way to the tick may not have reloaded yet
+    const stored = (await getSet(db, original.id)) ?? original;
+    let s = { ...stored, ...typed };
+    if (Object.keys(typed).length) await updateSet(db, s.id, typed);
     // ticking an empty set uses last time's values
     const p = prevOf(we, i);
     if (done && p) {
@@ -178,14 +183,16 @@ export default function LiveWorkout() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setPr({ exercise: we.exercise.name, what });
       }
-      const next = we.sets[i + 1];
-      const group = we.superset != null ? (data?.exercises ?? []).filter((e) => e.superset === we.superset) : [];
-      const midSuperset = group.length > 1 && group[group.length - 1].id !== we.id; // rest only after the last exercise of a superset
-      if (next?.type !== 'drop' && !midSuperset) {
-        await startRest(we.rest_sec ?? we.exercise.rest_sec ?? DEFAULT_REST_SEC);
-      }
+      await startRest(restAfter(we, i));
     }
     reload();
+  };
+
+  // the rest a tick starts: none before a drop set, nor mid-superset (rest only after its last exercise)
+  const restAfter = (we: WExercise, i: number) => {
+    const group = we.superset != null ? (data?.exercises ?? []).filter((e) => e.superset === we.superset) : [];
+    const midSuperset = group.length > 1 && group[group.length - 1].id !== we.id;
+    return we.sets[i + 1]?.type === 'drop' || midSuperset ? 0 : (we.rest_sec ?? we.exercise.rest_sec ?? DEFAULT_REST_SEC);
   };
 
   // the next set to do: in the exercise you're on (the last one you ticked a set in), else the ones after it
@@ -211,22 +218,31 @@ export default function LiveWorkout() {
   };
   const restFrom = restUntil ? restUntil - (restTotal ?? Math.max(restLeft, 1)) * 1000 : null;
 
-  // what each lock screen key turns the card into; a tick's rest starts when it is tapped, so it carries restSec instead of times
-  const afterTap = (target: string) => {
-    if (target === 'tick' && nextUp) {
-      const { we, i } = nextUp;
-      const ticked = (data?.exercises ?? []).map((e) => (e.id === we.id ? { ...e, sets: e.sets.map((x, j) => (j === i ? { ...x, done: 1, done_at: new Date().toISOString() } : x)) } : e));
-      const next = nextSet(ticked);
-      const p = activityFor(next, { from: 0, until: 0 });
-      return p && { ...p, restFrom: null, restUntil: null, restSec: we.rest_sec ?? we.exercise.rest_sec ?? DEFAULT_REST_SEC };
+  // the card for a state, carrying what each lock screen key turns it into, two taps deep: the build's native tap handler
+  // swaps that in at once, so the keys keep working before the app's JS (rationed in the background) has re-synced the card
+  type Rest = { from: number; until: number } | null;
+  const cardFor = (exercises: WExercise[], rest: Rest, depth: number, restSec = 0): WorkoutActivityProps | null => {
+    const up = nextSet(exercises);
+    const p = activityFor(up, rest ?? (restSec ? { from: 0, until: 0 } : null)); // a tick's rest starts when it is tapped: it carries restSec
+    if (!p) return null;
+    const card: WorkoutActivityProps = restSec ? { ...p, restFrom: null, restUntil: null, restSec } : p;
+    if (depth <= 0) return card;
+    const next: NonNullable<WorkoutActivityProps['next']> = {};
+    if (rest || restSec) {
+      next['rest-minus'] = { restShift: -15 };
+      next['rest-plus'] = { restShift: 15 };
+      const skipped = cardFor(exercises, null, depth - 1);
+      if (skipped) next['rest-skip'] = skipped;
     }
-    if ((target === 'rest-minus' || target === 'rest-plus') && restUntil && restFrom) return activityFor(nextUp, { from: restFrom, until: shiftRest(restUntil, target === 'rest-minus' ? -15 : 15).getTime() });
-    if (target === 'rest-skip' && restUntil) return activityFor(nextUp, null);
-    return null;
+    // also while resting: once the rest has run out the card shows the tick
+    if (up) {
+      const ticked = exercises.map((e) => (e.id === up.we.id ? { ...e, sets: e.sets.map((x, j) => (j === up.i ? { ...x, done: 1, done_at: '9999' } /* the latest tick; a fixed value keeps the card from changing every render */ : x)) } : e));
+      const t = cardFor(ticked, null, depth - 1, restAfter(up.we, up.i));
+      if (t) next.tick = t;
+    }
+    return { ...card, next };
   };
-  const current = activityFor(nextUp, restUntil && restFrom ? { from: restFrom, until: restUntil } : null);
-  // the card carries every key's result, so the native tap handler can switch it before the app's JS has even woken up
-  const activity = current && { ...current, next: Object.fromEntries(['tick', 'rest-minus', 'rest-plus', 'rest-skip'].map((t) => [t, afterTap(t)]).filter(([, v]) => v)) };
+  const activity = data ? cardFor(data.exercises, restUntil && restFrom ? { from: restFrom, until: restUntil } : null, 2) : null;
   const activityKey = JSON.stringify(activity); // includes last time's values, which load after the workout
   useEffect(() => {
     if (activity) showWorkoutActivity(activity);
@@ -314,6 +330,7 @@ ${fmtKg(rest)} kg can't be made with standard plates`
   const elapsed = Math.floor((now - new Date(data.workout.start).getTime()) / 1000);
   const doneSets = data.exercises.flatMap((e) => e.sets.filter((s) => s.done && s.type !== 'warmup'));
   const volume = doneSets.reduce((v, s) => v + (s.weight ?? 0) * (s.reps ?? 0), 0);
+  const muscleLoad = loadFromCounts(data.exercises.map((e) => ({ ...e.exercise, working: e.sets.filter((x) => x.done && x.type !== 'warmup').length })));
 
   return (
     <View style={{ flex: 1, backgroundColor: paper.body, paddingTop: insets.top }}>
@@ -344,7 +361,7 @@ ${fmtKg(rest)} kg can't be made with standard plates`
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + (restLeft ? 200 : 80) }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + (restLeft ? 200 : 80) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
         {/* totals: duration, volume, sets, and the muscles worked so far */}
         <View
           accessible
@@ -361,7 +378,15 @@ ${fmtKg(rest)} kg can't be made with standard plates`
               <Text style={{ fontFamily: font.capsBold, fontSize: 18, color: c.color, fontVariant: ['tabular-nums'] }}>{c.value}</Text>
             </View>
           ))}
-          <MuscleMap load={loadFromCounts(data.exercises.map((e) => ({ ...e.exercise, working: e.sets.filter((x) => x.done && x.type !== 'warmup').length })))} scale={0.13} legend={false} />
+          <Pressable
+            onPress={() => setBigMap(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Muscles worked"
+            accessibilityHint="Shows the map larger"
+            style={({ pressed }) => ({ minWidth: 44, minHeight: 44, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+          >
+            <MuscleMap load={muscleLoad} scale={0.13} legend={false} />
+          </Pressable>
         </View>
 
         {data.exercises.map((we) => (
@@ -410,7 +435,7 @@ ${fmtKg(rest)} kg can't be made with standard plates`
                 prevSet={prevOf(we, i)}
                 done={!!s.done}
                 onChange={(v) => updateSet(db, s.id, v).then(reload)}
-                onToggleDone={() => toggle(we, s, i)}
+                onToggleDone={(typed) => toggle(we, s, i, typed)}
                 onPickType={() => pickType((t) => updateSet(db, s.id, { type: t }).then(reload))}
                 rpe={showRpe}
                 onDelete={() => deleteSet(db, s.id).then(reload)}
@@ -452,6 +477,22 @@ ${fmtKg(rest)} kg can't be made with standard plates`
           </Pressable>
         </View>
       </ScrollView>
+      <KeypadDone />
+
+      {/* the muscle map, large: a page sheet, closed by its key or a swipe down */}
+      <Modal visible={bigMap} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setBigMap(false)}>
+        <View style={{ flex: 1, backgroundColor: paper.body, padding: space.l, gap: space.l }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text accessibilityRole="header" style={type.section}>
+              Muscles worked
+            </Text>
+            <HeaderButton icon="xmark" label="Close" onPress={() => setBigMap(false)} />
+          </View>
+          <View style={{ flex: 1, justifyContent: 'center' }}>
+            <MuscleMap load={muscleLoad} scale={0.55} legend />
+          </View>
+        </View>
+      </Modal>
 
       {/* rest timer: docked at the bottom while resting, separate from the elapsed time */}
       {restLeft ? (

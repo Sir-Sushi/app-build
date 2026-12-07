@@ -94,6 +94,14 @@ export const routineIdOf = (notes: string | null | undefined) => {
   return m ? Number(m[1]) : null;
 };
 
+/** A planned gym slot that is over with no workout logged that day. (A workout done at another time that day replaces the slot:
+ * the scheduler deletes it.) `dayEvents` are that day's events, which include finished workouts' own events. */
+export const isMissedWorkout = (ev: CalEvent, dayEvents: CalEvent[], now: Date) =>
+  !!routineIdOf(ev.notes) &&
+  !ev.notes?.includes(WORKOUT_TAG) &&
+  new Date(ev.endDate) < now &&
+  !dayEvents.some((o) => o.notes?.includes(WORKOUT_TAG) && new Date(o.startDate).toDateString() === new Date(ev.startDate).toDateString());
+
 /** Deletes an event by id (e.g. a deleted workout's calendar entry). Missing events are ignored. */
 export async function deleteEventById(id: string) {
   try {

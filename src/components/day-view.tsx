@@ -26,7 +26,7 @@ export function createAt(start: Date, onChanged: () => void) {
  * underneath. Opens at the top; also auto-scrolls while dragging a block near an edge.
  */
 export function DayView({ day, header }: { day: Date; header: React.ReactNode }) {
-  const { events, tasks, meals, lessons, error, reload } = useDayData(day);
+  const { events, tasks, meals, supplements, lessons, error, reload } = useDayData(day);
   const insets = useSafeAreaInsets();
   const lock = useSharedValue(0);
   const autoSpeed = useSharedValue(0);
@@ -90,7 +90,7 @@ export function DayView({ day, header }: { day: Date; header: React.ReactNode })
         >
           <SectionHead title="Day" meta="Hold a time to add" />
           <View style={{ paddingRight: space.l }}>
-            <DayTimeline day={day} events={timed} tasks={blockTasks} lessons={lessons} meals={meals} onChanged={reload} onCreateAt={(s) => createAt(s, reload)} />
+            <DayTimeline day={day} events={timed} tasks={blockTasks} lessons={lessons} meals={meals} supplements={supplements} onChanged={reload} onCreateAt={(s) => createAt(s, reload)} />
           </View>
         </Animated.ScrollView>
       </View>

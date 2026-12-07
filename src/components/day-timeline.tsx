@@ -3,7 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
-import { deleteEvent, moveEvent, openEvent, routineIdOf, WORKOUT_TAG } from '@/calendar';
+import { deleteEvent, isMissedWorkout, moveEvent, openEvent, routineIdOf, WORKOUT_TAG } from '@/calendar';
 import { LessonCell } from '@/components/lesson-cell';
 import { TimelineBlock } from '@/components/timeline-block';
 import { addMinutes, fmtTime, minutesIntoDay, sameDay, startOfDay, ymd } from '@/lib/dates';
@@ -14,6 +14,8 @@ import { mealLabel } from '@/lib/nutrition';
 import { deleteTask, moveTask, type Task } from '@/tasks';
 import type { Lesson } from '@/webuntis';
 import { deleteWithUndo } from '@/lib/undo';
+import { supplementSub } from '@/lib/supplement-text';
+import { setTaken, type DueSupplement } from '@/supplements';
 
 const GUTTER = 52;
 const LABEL_H = 18; // hour labels and the now-tag are centred on their line
@@ -25,13 +27,14 @@ type Props = {
   tasks: Task[]; // time-blocked tasks only
   lessons: Lesson[]; // WebUntis lessons: flat tiles, not keys, and fixed in place
   meals?: PlannedMeal[]; // planned (or timed) meals: fixed light keys, tap to confirm or log
+  supplements?: DueSupplement[]; // fixed light keys at their anchor's time, tap to tick
   onChanged: () => void;
   /** Long-press on an empty slot; time snapped to 15 min. */
   onCreateAt: (start: Date) => void;
 };
 
 /** The full day, 00:00–24:00. */
-export function DayTimeline({ day, events, tasks, lessons, meals = [], onChanged, onCreateAt }: Props) {
+export function DayTimeline({ day, events, tasks, lessons, meals = [], supplements = [], onChanged, onCreateAt }: Props) {
   const db = useSQLiteContext();
   const dayStart = startOfDay(day);
   const now = useNow();
@@ -58,11 +61,15 @@ export function DayTimeline({ day, events, tasks, lessons, meals = [], onChanged
       const end = minutesIntoDay(new Date(l.end));
       return { kind: 'lesson' as const, key: `l${l.id}`, start, realEnd: end, end: Math.max(end, start + MIN_VISIBLE), l };
     }),
+    ...supplements.map((s) => {
+      const start = minutesIntoDay(new Date(s.at));
+      return { kind: 'supplement' as const, key: `s${s.id}`, start, realEnd: start + 15, end: start + MIN_VISIBLE, s };
+    }),
   ];
 
   const nextKey = sameDay(now, day)
     ? items
-        .filter((i) => i.kind !== 'lesson' && !(i.kind === 'task' && i.t.done))
+        .filter((i) => i.kind !== 'lesson' && !(i.kind === 'task' && i.t.done) && !(i.kind === 'supplement' && i.s.log))
         .sort((a, b) => a.start - b.start)
         .find((i) => dayStart.getTime() + i.realEnd * 60000 > now.getTime())?.key
     : undefined;
@@ -123,6 +130,23 @@ export function DayTimeline({ day, events, tasks, lessons, meals = [], onChanged
                 <LessonCell lesson={it.l} now={now} wide style={{ position: 'absolute', top: 0, bottom: 3, left: 2, right: 2 }} />
               </View>
             );
+          if (it.kind === 'supplement') {
+            const s = it.s;
+            return (
+              <TimelineBlock
+                key={it.key}
+                {...common}
+                kind="supplement"
+                tone={nextKey === it.key ? 'orange' : 'light'}
+                title={s.name}
+                subtitle={supplementSub(s)}
+                done={!!s.log}
+                draggable={false}
+                onPress={() => setTaken(db, s, !s.log)} // only today's can be ticked (no backfilling)
+                onCommit={async () => {}}
+              />
+            );
+          }
           if (it.kind === 'meal') {
             const m = it.m;
             return (
@@ -144,6 +168,7 @@ export function DayTimeline({ day, events, tasks, lessons, meals = [], onChanged
             const ev = it.e.event;
             const s = new Date(ev.startDate);
             const en = new Date(ev.endDate);
+            const missed = isMissedWorkout(ev, events.map((x) => x.event), now);
             return (
               <TimelineBlock
                 key={it.key}
@@ -151,8 +176,8 @@ export function DayTimeline({ day, events, tasks, lessons, meals = [], onChanged
                 kind={routineIdOf(ev.notes) || ev.notes?.includes(WORKOUT_TAG) ? 'workout' : 'event'}
                 tone={nextKey === it.key ? 'orange' : it.e.own ? 'black' : 'light'}
                 title={ev.title}
-                subtitle={`${fmtTime(s)}–${fmtTime(en)}${ev.location ? ` · ${ev.location}` : ''}`}
-                done={en < now}
+                subtitle={`${missed ? 'Missed · ' : ''}${fmtTime(s)}–${fmtTime(en)}${ev.location ? ` · ${ev.location}` : ''}`}
+                done={en < now && !missed}
                 draggable={it.e.editable && !ev.allDay}
                 onPress={() => openEvent(ev).then(onChanged)}
                 onDelete={it.e.editable ? () => deleteWithUndo(it.key, ev.title, () => deleteEvent(ev)) : undefined}
