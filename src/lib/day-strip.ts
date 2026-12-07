@@ -25,6 +25,15 @@ export function daySlots(spans: Span[], now: Date, school: (Span & { cancelled?:
   });
 }
 
+/** Which kind fills each slot (for the dot's colour), or null; when items overlap, the first of `order` wins. */
+export function slotKinds<K extends string>(spans: (Span & { kind: K })[], now: Date, order: readonly K[]): (K | null)[] {
+  const day0 = day0Of(now);
+  return Array.from({ length: STRIP_SLOTS }, (_, i) => {
+    const here = spans.filter((s) => overlaps(s, day0 + i * HALF)).map((s) => s.kind);
+    return order.find((k) => here.includes(k)) ?? null;
+  });
+}
+
 /** First and last slot index the school day covers (for the bracket over the dots), or null. */
 export function slotRange(spans: Span[], now: Date): [number, number] | null {
   const day0 = day0Of(now);

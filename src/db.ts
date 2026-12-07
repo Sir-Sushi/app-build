@@ -198,6 +198,19 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => Promise<void>))[] = [
   );
   CREATE INDEX gmail_received ON gmail_messages(received);
   `,
+  // v10: smart scheduling. auto: NULL = may be placed, 1 = placed by the scheduler (may move it), 0 = pinned by hand.
+  // The AI's estimate per task (minutes, priority 1–3), asked once (ai_at).
+  `
+  ALTER TABLE tasks ADD COLUMN auto INTEGER;
+  ALTER TABLE tasks ADD COLUMN priority INTEGER;
+  ALTER TABLE tasks ADD COLUMN ai_min INTEGER;
+  ALTER TABLE tasks ADD COLUMN ai_at TEXT;
+  UPDATE tasks SET auto = 0 WHERE start IS NOT NULL;
+  `,
+  // v11: a hard end (ISO) for tasks that are pointless after it: homework's hand-in lesson, a study session's exam day
+  'ALTER TABLE tasks ADD COLUMN deadline TEXT;',
+  // v12: 1 = a planned food the scheduler chose (it may replace it); NULL = logged or planned by hand
+  'ALTER TABLE food_logs ADD COLUMN auto INTEGER;',
 ];
 
 export async function getSetting<T>(db: SQLiteDatabase, key: string, fallback: T): Promise<T> {

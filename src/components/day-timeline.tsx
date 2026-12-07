@@ -3,13 +3,14 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
-import { deleteEvent, moveEvent, openEvent } from '@/calendar';
+import { deleteEvent, moveEvent, openEvent, routineIdOf, WORKOUT_TAG } from '@/calendar';
 import { LessonCell } from '@/components/lesson-cell';
 import { TimelineBlock } from '@/components/timeline-block';
-import { addMinutes, fmtTime, minutesIntoDay, sameDay, startOfDay } from '@/lib/dates';
+import { addMinutes, fmtTime, minutesIntoDay, sameDay, startOfDay, ymd } from '@/lib/dates';
 import { layoutBlocks } from '@/lib/layout';
 import { HOUR_HEIGHT, keyText, orange, paper, type } from '@/lib/theme';
-import type { DayEvent } from '@/lib/use-day-data';
+import type { DayEvent, PlannedMeal } from '@/lib/use-day-data';
+import { mealLabel } from '@/lib/nutrition';
 import { deleteTask, moveTask, type Task } from '@/tasks';
 import type { Lesson } from '@/webuntis';
 import { deleteWithUndo } from '@/lib/undo';
@@ -23,13 +24,14 @@ type Props = {
   events: DayEvent[]; // timed events only
   tasks: Task[]; // time-blocked tasks only
   lessons: Lesson[]; // WebUntis lessons: flat tiles, not keys, and fixed in place
+  meals?: PlannedMeal[]; // planned (or timed) meals: fixed light keys, tap to confirm or log
   onChanged: () => void;
   /** Long-press on an empty slot; time snapped to 15 min. */
   onCreateAt: (start: Date) => void;
 };
 
 /** The full day, 00:00–24:00. */
-export function DayTimeline({ day, events, tasks, lessons, onChanged, onCreateAt }: Props) {
+export function DayTimeline({ day, events, tasks, lessons, meals = [], onChanged, onCreateAt }: Props) {
   const db = useSQLiteContext();
   const dayStart = startOfDay(day);
   const now = useNow();
@@ -45,6 +47,11 @@ export function DayTimeline({ day, events, tasks, lessons, onChanged, onCreateAt
     ...tasks.map((t) => {
       const start = minutesIntoDay(new Date(t.start!));
       return { kind: 'task' as const, key: `t${t.id}`, start, realEnd: start + Math.max(t.duration_min, 15), end: start + Math.max(t.duration_min, MIN_VISIBLE), t };
+    }),
+    ...meals.map((m) => {
+      const [h, mm] = m.time.split(':').map(Number);
+      const start = h * 60 + mm;
+      return { kind: 'meal' as const, key: `m${m.meal}`, start, realEnd: start + 30, end: start + MIN_VISIBLE, m };
     }),
     ...lessons.map((l) => {
       const start = minutesIntoDay(new Date(l.start));
@@ -116,6 +123,23 @@ export function DayTimeline({ day, events, tasks, lessons, onChanged, onCreateAt
                 <LessonCell lesson={it.l} now={now} wide style={{ position: 'absolute', top: 0, bottom: 3, left: 2, right: 2 }} />
               </View>
             );
+          if (it.kind === 'meal') {
+            const m = it.m;
+            return (
+              <TimelineBlock
+                key={it.key}
+                {...common}
+                kind="meal"
+                tone={nextKey === it.key ? 'orange' : 'light'}
+                title={mealLabel(m.meal)}
+                subtitle={m.aim ? `Aim ${Math.round(m.aim.kcal)} kcal · ${Math.round(m.aim.protein)} g protein` : `${m.items.map((i) => i.name.split(' · ')[0]).join(', ')} · ${Math.round(m.kcal)} kcal`}
+                done={dayStart.getTime() + it.realEnd * 60000 < now.getTime()}
+                draggable={false}
+                onPress={() => router.push({ pathname: m.items.length ? '/food-confirm' : '/food-add', params: { date: ymd(day), meal: m.meal } })}
+                onCommit={async () => {}}
+              />
+            );
+          }
           if (it.kind === 'event') {
             const ev = it.e.event;
             const s = new Date(ev.startDate);
@@ -124,6 +148,7 @@ export function DayTimeline({ day, events, tasks, lessons, onChanged, onCreateAt
               <TimelineBlock
                 key={it.key}
                 {...common}
+                kind={routineIdOf(ev.notes) || ev.notes?.includes(WORKOUT_TAG) ? 'workout' : 'event'}
                 tone={nextKey === it.key ? 'orange' : it.e.own ? 'black' : 'light'}
                 title={ev.title}
                 subtitle={`${fmtTime(s)}–${fmtTime(en)}${ev.location ? ` · ${ev.location}` : ''}`}
@@ -145,9 +170,10 @@ export function DayTimeline({ day, events, tasks, lessons, onChanged, onCreateAt
             <TimelineBlock
               key={it.key}
               {...common}
+              kind={t.source === 'webuntis' ? 'homework' : t.source === 'study' ? 'study' : 'task'}
               tone={nextKey === it.key ? 'orange' : 'black'}
               title={t.title}
-              subtitle={`Task · ${fmtTime(s)}–${fmtTime(addMinutes(s, t.duration_min))}`}
+              subtitle={`${t.source === 'webuntis' ? 'Homework' : t.source === 'study' ? 'Study' : 'Task'} · ${fmtTime(s)}–${fmtTime(addMinutes(s, t.duration_min))}`}
               done={!!t.done}
               draggable
               onPress={() => router.push({ pathname: '/task', params: { id: t.id } })}

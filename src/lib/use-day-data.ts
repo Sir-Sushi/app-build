@@ -5,6 +5,7 @@ import { listVisibleEvents } from '@/calendar';
 import { addDays, startOfDay, ymd } from '@/lib/dates';
 import { onDeleteCommitted, useUndo } from '@/lib/undo';
 import { plannedMeals } from '@/food';
+import { onScheduled } from '@/scheduler';
 import { tasksForDay, type Task } from '@/tasks';
 import { lessonsForDay, onUntisSynced, type Lesson } from '@/webuntis';
 
@@ -52,6 +53,7 @@ export function useDayData(day: Date) {
   // a delete really happened (undo window over): reload
   useEffect(() => onDeleteCommitted(reload), [reload]);
   useEffect(() => onUntisSynced(reload), [reload]);
+  useEffect(() => onScheduled(reload), [reload]);
 
   useFocusEffect(
     useCallback(() => {

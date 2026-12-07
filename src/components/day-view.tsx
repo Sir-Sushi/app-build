@@ -1,5 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback } from 'react';
+import { router } from 'expo-router';
 import { ActionSheetIOS, Pressable, Text, View } from 'react-native';
 import Animated, { scrollTo, useAnimatedProps, useAnimatedRef, useFrameCallback, useScrollOffset, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,7 +26,7 @@ export function createAt(start: Date, onChanged: () => void) {
  * underneath. Opens at the top; also auto-scrolls while dragging a block near an edge.
  */
 export function DayView({ day, header }: { day: Date; header: React.ReactNode }) {
-  const { events, tasks, lessons, error, reload } = useDayData(day);
+  const { events, tasks, meals, lessons, error, reload } = useDayData(day);
   const insets = useSafeAreaInsets();
   const lock = useSharedValue(0);
   const autoSpeed = useSharedValue(0);
@@ -38,14 +37,7 @@ export function DayView({ day, header }: { day: Date; header: React.ReactNode })
   const scrollY = useScrollOffset(scrollRef);
   const scrollProps = useAnimatedProps(() => ({ scrollEnabled: lock.get() === 0 }));
   const minY = 0; // the header sits above the scroll view, so there's no top inset
-  // the day always opens at the top: when the tab is shown and when another day is picked
-  const dayKey = ymd(day);
-  useFocusEffect(
-    useCallback(() => {
-      scrollRef.current?.scrollTo({ y: 0, animated: false });
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [dayKey]),
-  );
+  // another day remounts this view (keyed by day), so it opens at the top; coming back from a task or event keeps the scroll
   const extraBottom = insets.bottom + 60; // tab bar
 
   // While a block is dragged near the top/bottom edge, scroll the day and let the block ride along.
@@ -98,7 +90,7 @@ export function DayView({ day, header }: { day: Date; header: React.ReactNode })
         >
           <SectionHead title="Day" meta="Hold a time to add" />
           <View style={{ paddingRight: space.l }}>
-            <DayTimeline day={day} events={timed} tasks={blockTasks} lessons={lessons} onChanged={reload} onCreateAt={(s) => createAt(s, reload)} />
+            <DayTimeline day={day} events={timed} tasks={blockTasks} lessons={lessons} meals={meals} onChanged={reload} onCreateAt={(s) => createAt(s, reload)} />
           </View>
         </Animated.ScrollView>
       </View>

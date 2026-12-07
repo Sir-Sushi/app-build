@@ -6,15 +6,15 @@ import { openEvent, routineIdOf } from '@/calendar';
 import { beginWorkout } from '@/lib/start-workout';
 import { createAt } from '@/components/day-view';
 import { DisplayPanel } from '@/components/display-panel';
-import { KeyRow } from '@/components/key-row';
+import { DayRail } from '@/components/day-rail';
 import { MailSection } from '@/components/mail-section';
 import { SchoolSection } from '@/components/school-section';
 import { SectionHead } from '@/components/section-head';
-import { TaskCheck } from '@/components/task-check';
 import { TaskRow } from '@/components/task-row';
 import { fmtTime, ymd } from '@/lib/dates';
-import { dayItems, deleteItem, focusItem, toneOf } from '@/lib/day-items';
+import { dayItems, deleteItem, focusItem } from '@/lib/day-items';
 import { orange, paper, space, type } from '@/lib/theme';
+import { onDeleteCommitted } from '@/lib/undo';
 import { useDayData } from '@/lib/use-day-data';
 import { moveOverdueToToday, setDone as setTaskDone } from '@/tasks';
 
@@ -32,6 +32,7 @@ export default function Today() {
   }, []);
 
   const { events, tasks, meals, lessons, error, reload } = useDayData(now);
+  useEffect(() => onDeleteCommitted(reload), [reload]); // a task added from Mail appears once its undo window ends
   const today = ymd(now);
   const items = dayItems(
     events,
@@ -77,34 +78,26 @@ export default function Today() {
         }
       />
       {items.length ? (
-        items.map((it) => (
-          <KeyRow
-            key={it.key}
-            tone={toneOf(it, focus)}
-            time={it.start ? fmtTime(it.start) : 'All'}
-            title={it.title}
-            sub={it.sub}
-            live={!!(it.start && it.end && it.start <= now && it.end > now)}
-            past={!!(it.end && it.end <= now) || !!it.task?.done}
-            onPress={() => {
-              if (it.task) return setTaskDone(db, it.task, !it.task.done).then(reload); // tap ticks a task off
-              if (it.meal) return router.push({ pathname: '/food-confirm', params: { date: today, meal: it.meal.meal } });
-              const ev = it.event!;
-              const routineId = routineIdOf(ev.notes);
-              if (!routineId) return openEvent(ev).then(reload);
-              // a scheduled routine: start it right here
-              ActionSheetIOS.showActionSheetWithOptions({ title: it.title, options: ['Start workout', 'Open event', 'Cancel'], cancelButtonIndex: 2 }, (i) => {
-                if (i === 0) beginWorkout(db, routineId);
-                if (i === 1) openEvent(ev).then(reload);
-              });
-            }}
-            onLongPress={it.task ? () => router.push({ pathname: '/task', params: { id: it.task!.id } }) : undefined}
-            onDelete={it.editable ? () => deleteItem(db, it) : undefined}
-            right={
-              it.task ? <TaskCheck value={!!it.task.done} onChange={(v) => setTaskDone(db, it.task!, v).then(reload)} label={`Done: ${it.title}`} keyTone={toneOf(it, focus)} /> : undefined
-            }
-          />
-        ))
+        <DayRail
+          items={items}
+          focus={focus}
+          now={now}
+          onPress={(it) => {
+            if (it.task) return setTaskDone(db, it.task, !it.task.done).then(reload); // tap ticks a task off
+            if (it.meal) return router.push({ pathname: it.meal.items.length ? '/food-confirm' : '/food-add', params: { date: today, meal: it.meal.meal } }); // nothing planned yet: log it
+            const ev = it.event!;
+            const routineId = routineIdOf(ev.notes);
+            if (!routineId) return openEvent(ev).then(reload);
+            // a scheduled routine: start it right here
+            ActionSheetIOS.showActionSheetWithOptions({ title: it.title, options: ['Start workout', 'Open event', 'Cancel'], cancelButtonIndex: 2 }, (i) => {
+              if (i === 0) beginWorkout(db, routineId);
+              if (i === 1) openEvent(ev).then(reload);
+            });
+          }}
+          onLongPress={(it) => router.push({ pathname: '/task', params: { id: it.task!.id } })}
+          onDelete={(it) => deleteItem(db, it)}
+          onToggle={(it, v) => setTaskDone(db, it.task!, v).then(reload)}
+        />
       ) : (
         <Text style={{ ...type.small, paddingHorizontal: space.l }}>Nothing planned today. Tap + Add, or hold a time in the Calendar tab.</Text>
       )}

@@ -7,12 +7,14 @@ import { Linking, Pressable, Text, View } from 'react-native';
 import { Glass } from '@/components/glass';
 import { SectionHead } from '@/components/section-head';
 import { acceptMailTask, getGmailStatus, hideMail, importantMail, mailUrl, onGmailSynced, type GmailStatus, type Mail } from '@/gmail';
-import { fmtAgo, fmtShortDay } from '@/lib/dates';
+import { fmtAgo } from '@/lib/dates';
+import { deleteWithUndo, onDeleteCommitted, useUndo } from '@/lib/undo';
 import { orange, paper, radius, space, type } from '@/lib/theme';
 
 /**
  * Important email from the last 7 days (DESIGN.md, Mail section): sender and age, subject, the AI's one-line reason,
- * and its suggested task as a "+ Task" key. Tap opens the email in Gmail; the cross hides it. Hidden until Gmail is linked.
+ * and its suggested task as a "+ Task" key. Tap opens the email in Gmail; the cross hides it. Hide and + Task wait behind the
+ * Undo toast before they happen. Hidden until Gmail is linked.
  */
 export function MailSection() {
   const db = useSQLiteContext();
@@ -24,18 +26,19 @@ export function MailSection() {
   }, [db]);
   useFocusEffect(load);
   useEffect(() => onGmailSynced(load), [load]);
+  useEffect(() => onDeleteCommitted(load), [load]);
+  const { hidden } = useUndo();
 
   if (!status && !mail.length) return null; // Gmail not linked yet
+  const shown = mail.filter((m) => !hidden.has(`mail:${m.id}`));
 
-  const accept = async (m: Mail) => {
-    await acceptMailTask(db, m);
+  const accept = (m: Mail) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    load();
+    deleteWithUndo(`mail:${m.id}`, m.task_title ?? m.subject, () => acceptMailTask(db, m), 'Added to Tasks');
   };
-  const hide = async (m: Mail) => {
-    await hideMail(db, m.id);
+  const hide = (m: Mail) => {
     Haptics.selectionAsync();
-    load();
+    deleteWithUndo(`mail:${m.id}`, m.subject, () => hideMail(db, m.id), 'Hidden');
   };
 
   return (
@@ -44,14 +47,14 @@ export function MailSection() {
         title="Mail"
         right={
           <Pressable onPress={() => router.push('/gmail')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Gmail settings and last sync">
-            <Text style={{ ...type.caps, color: status?.error ? orange.bottom : paper.mute }}>{status?.error ? 'Sync failed ›' : `${mail.length} important`}</Text>
+            <Text style={{ ...type.caps, color: status?.error ? orange.bottom : paper.mute }}>{status?.error ? 'Sync failed ›' : `${shown.length} important`}</Text>
           </Pressable>
         }
       />
-      {mail.length ? (
+      {shown.length ? (
         <Glass style={{ marginHorizontal: space.l, borderRadius: radius.l, borderCurve: 'continuous', overflow: 'hidden' }}>
-          {mail.map((m, i) => (
-            <MailRow key={m.id} mail={m} last={i === mail.length - 1} onAccept={() => accept(m)} onHide={() => hide(m)} />
+          {shown.map((m, i) => (
+            <MailRow key={m.id} mail={m} last={i === shown.length - 1} onAccept={() => accept(m)} onHide={() => hide(m)} />
           ))}
         </Glass>
       ) : (
@@ -64,7 +67,8 @@ export function MailSection() {
 }
 
 function MailRow({ mail: m, last, onAccept, onHide }: { mail: Mail; last: boolean; onAccept: () => void; onHide: () => void }) {
-  const due = m.task_due ? fmtShortDay(new Date(`${m.task_due}T12:00`)) : null;
+  // "Fri 11 Dec", day before month like the rest of the app (en-GB, as on the Food tab)
+  const due = m.task_due ? new Date(`${m.task_due}T12:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : null;
   return (
     <View style={{ borderBottomWidth: last ? 0 : 1, borderBottomColor: paper.hair }}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
@@ -78,9 +82,12 @@ function MailRow({ mail: m, last, onAccept, onHide }: { mail: Mail; last: boolea
           <Text numberOfLines={1} style={type.caps}>
             {m.sender} · {fmtAgo(new Date(m.received))}
           </Text>
-          <Text numberOfLines={1} style={type.item}>
-            {m.subject}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
+            <Text numberOfLines={1} style={{ ...type.item, flexShrink: 1 }}>
+              {m.subject}
+            </Text>
+            <SymbolView name="arrow.up.right" size={11} weight="semibold" tintColor={paper.mute} />
+          </View>
           {m.reason ? <Text style={{ ...type.small, color: paper.ink }}>{m.reason}</Text> : null}
         </Pressable>
         <Pressable

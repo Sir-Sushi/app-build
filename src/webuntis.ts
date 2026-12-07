@@ -3,6 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { getSetting, setSetting } from '@/db';
 import { addDays, startOfWeek, ymd } from '@/lib/dates';
 import {
+  handInTime,
   homeworkTask,
   markSchoolWork,
   schoolLessons,
@@ -229,7 +230,7 @@ async function runSync(db: SQLiteDatabase): Promise<UntisStatus | null> {
       const subjectOf = new Map((hw?.lessons ?? []).map((x) => [x.id, x.subject]));
       const periods = schoolLessons(lessons, grid, (ps) => markSchoolWork(ps, hw?.homeworks ?? [], subjectOf, ex));
       await writeLessons(db, periods, addDays(to, 1));
-      const n = hw ? await writeHomework(db, hw) : 0;
+      const n = hw ? await writeHomework(db, hw, periods) : 0;
       status = { at: new Date().toISOString(), error: null, lessons: lessons.length, homework: n };
     } finally {
       rpc(s, 'logout', {}).catch(() => {});
@@ -255,21 +256,40 @@ async function writeLessons(db: SQLiteDatabase, lessons: SchoolLesson[], to: Dat
 /** 2026-12-03T07:45 in local time, so substr(start, 1, 10) is the local day. */
 const localIso = (d: Date) => `${ymd(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
-/** Homework due today or later becomes a task, due the day before; known homework updates title/notes/due but keeps your done state.
- * Homework past its due date is not shown: open ones are removed (WebUntis still has them), ticked-off ones stay in history. */
-async function writeHomework(db: SQLiteDatabase, data: { homeworks: UntisHomework[]; lessons: { id: number; subject: string }[] }) {
-  const today = ymd(new Date());
+/** Homework not handed in yet becomes a task, due the day before; known homework updates title/notes/due but keeps your done
+ * state. A task with a time keeps that day (the timeline shows a task on its due day), unless the time is now too late: then
+ * the time goes and the scheduler places it again. Once the hand-in lesson has started, an open task is removed (WebUntis
+ * still has it); ticked-off ones stay in history. */
+async function writeHomework(db: SQLiteDatabase, data: { homeworks: UntisHomework[]; lessons: { id: number; subject: string }[] }, periods: SchoolLesson[]) {
+  const now = new Date();
+  const today = ymd(now);
   const subjectOf = new Map(data.lessons.map((x) => [x.id, x.subject]));
   let upcoming = 0;
   for (const hw of data.homeworks) {
     const t = homeworkTask(hw, subjectOf.get(hw.lessonId), today);
-    if (t.dueDate < today) continue;
+    const row = await db.getFirstAsync<{ id: number; start: string | null; auto: number | null }>('SELECT id, start, auto FROM tasks WHERE external_id = ?', t.externalId);
+    const handIn = handInTime(hw, periods);
+    if (handIn <= now) {
+      if (row) await db.runAsync('DELETE FROM tasks WHERE id = ? AND done = 0', row.id);
+      continue;
+    }
     upcoming++;
-    const row = await db.getFirstAsync<{ id: number }>('SELECT id FROM tasks WHERE external_id = ?', t.externalId);
-    if (row) await db.runAsync('UPDATE tasks SET title=?, notes=?, due=? WHERE id=?', t.title, t.notes, t.due, row.id);
-    else if (!hw.completed)
-      await db.runAsync("INSERT INTO tasks (title, notes, due, source, external_id) VALUES (?,?,?,'webuntis',?)", t.title, t.notes, t.due, t.externalId);
+    if (row) {
+      const day = row.start ? ymd(new Date(row.start)) : null;
+      // the scheduler's time is now too late: place it again
+      const unplace = !!day && row.auto !== 0 && (day > t.due || new Date(row.start!) >= handIn);
+      await db.runAsync(
+        'UPDATE tasks SET title=?, notes=?, deadline=?, due=?, start=?, auto=? WHERE id=?',
+        t.title,
+        t.notes,
+        handIn.toISOString(),
+        day && !unplace ? day : t.due,
+        unplace ? null : row.start,
+        unplace ? null : row.auto,
+        row.id,
+      );
+    } else if (!hw.completed)
+      await db.runAsync("INSERT INTO tasks (title, notes, due, deadline, source, external_id) VALUES (?,?,?,?,'webuntis',?)", t.title, t.notes, t.due, handIn.toISOString(), t.externalId);
   }
-  await db.runAsync("DELETE FROM tasks WHERE source = 'webuntis' AND done = 0 AND due < ?", today);
   return upcoming;
 }

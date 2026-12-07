@@ -6,8 +6,9 @@ import { useSyncExternalStore } from 'react';
 
 const DELAY_MS = 5000;
 
-type Pending = { key: string; label: string; commit: () => Promise<unknown>; timer: ReturnType<typeof setTimeout> };
-type State = { hidden: ReadonlySet<string>; toast: { label: string } | null };
+type Pending = { key: string; label: string; commit: () => Promise<unknown>; revert?: () => Promise<unknown>; timer: ReturnType<typeof setTimeout> };
+// plain: the label is the whole message (no verb, no quotes)
+type State = { hidden: ReadonlySet<string>; toast: { label: string; verb: string; plain?: boolean } | null };
 
 let pending: Pending | null = null;
 let state: State = { hidden: new Set(), toast: null };
@@ -44,11 +45,19 @@ async function flush() {
   committedListeners.forEach((cb) => cb());
 }
 
-/** Hide `key` now, delete for real after a few seconds unless the user taps Undo. */
-export async function deleteWithUndo(key: string, label: string, commit: () => Promise<unknown>) {
+/** Hide `key` now, run `commit` (a delete, or another change that removes the item) after a few seconds unless the user taps Undo.
+ * `verb` starts the toast: "Deleted “Run”", "Hidden “Exam moved”". */
+export async function deleteWithUndo(key: string, label: string, commit: () => Promise<unknown>, verb = 'Deleted') {
   await flush(); // one undo at a time: a new delete commits the previous one
   pending = { key, label, commit, timer: setTimeout(flush, DELAY_MS) };
-  set({ hidden: new Set(state.hidden).add(key), toast: { label } });
+  set({ hidden: new Set(state.hidden).add(key), toast: { label, verb } });
+}
+
+/** A change that already happened (the scheduler's moves), shown with Undo for a few seconds; Undo runs `revert`. */
+export async function changedWithUndo(message: string, revert: () => Promise<unknown>) {
+  await flush();
+  pending = { key: '', label: message, commit: async () => {}, revert, timer: setTimeout(flush, DELAY_MS) };
+  set({ toast: { label: message, verb: '', plain: true } });
 }
 
 export function undo() {
@@ -59,6 +68,10 @@ export function undo() {
   const hidden = new Set(state.hidden);
   hidden.delete(p.key);
   set({ hidden, toast: null });
+  p.revert?.().then(
+    () => committedListeners.forEach((cb) => cb()), // lists reload with the old times
+    (e) => console.log(`[undo] revert failed: ${String(e)}`),
+  );
 }
 
 const subscribe = (l: () => void) => {

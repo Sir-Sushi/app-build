@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
-import { SymbolView } from 'expo-symbols';
-import { useRef } from 'react';
-import { Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
+import { useRef, useState } from 'react';
+import { Text, useWindowDimensions, View } from 'react-native';
 import {
   GestureDetector,
   GestureStateManager,
@@ -12,12 +12,13 @@ import {
   useSimultaneousGestures,
   useTapGesture,
 } from 'react-native-gesture-handler';
-import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { SWIPE_AT, SWIPE_FAIL_Y, SWIPE_OFFSET_X, swipeDecision } from '@/components/swipe-row';
 import { useDragLock } from '@/lib/drag-lock';
-import { font, HOUR_HEIGHT, keys, keyText, orange, paper, radius, type KeyTone } from '@/lib/theme';
+import type { DayKind } from '@/lib/day-items';
+import { font, HOUR_HEIGHT, keys, keyText, kindColors, orange, paper, radius, type KeyTone } from '@/lib/theme';
 
 const SNAP_MIN = 15;
 const EDGE = 90; // px from the top/bottom where auto-scroll kicks in
@@ -38,7 +39,8 @@ const lift = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 const tick = () => Haptics.selectionAsync();
 const thud = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Rigid);
 
-const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
+const KIND_LABEL = { meal: 'Meal', workout: 'Workout', homework: 'Homework', study: 'Study', task: 'Task', event: 'Event' } as const;
+
 
 type Props = {
   top: number;
@@ -46,6 +48,8 @@ type Props = {
   left: string;
   width: string;
   tone: KeyTone;
+  /** What it is: a small symbol badge, like the Day rail on Today. */
+  kind?: DayKind;
   title: string;
   subtitle?: string;
   done?: boolean;
@@ -67,7 +71,7 @@ type Props = {
  * the end. A label shows the new time, snapping to 15 minutes. Swipe left to delete.
  */
 export function TimelineBlock(p: Props) {
-  const { top, height, left, width, tone, title, subtitle, done, draggable, startMin, endMin, minDy, maxDy, onPress, onCommit, onDelete } = p;
+  const { top, height, left, width, tone, kind, title, subtitle, done, draggable, startMin, endMin, minDy, maxDy, onPress, onCommit, onDelete } = p;
   const ctx = useDragLock();
   const { height: winH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -94,6 +98,10 @@ export function TimelineBlock(p: Props) {
     return Math.max(fingerDh.get() + extra, (SNAP_MIN / 60) * HOUR_HEIGHT - height);
   };
 
+  // the time shown while dragging: set from JS on each 15-min snap (an animated TextInput didn't redraw on the new architecture)
+  const [label, setLabel] = useState('');
+  const showLabel = (move: number, longer: number) => setLabel(`${hhmm(startMin + move)} – ${hhmm(endMin + move + longer)}`);
+
   const saving = useRef(false);
   const commit = (moveMin: number, resizeMin: number) => {
     if (saving.current && !moveMin && !resizeMin) return; // a gesture ending twice must not snap back mid-save
@@ -116,6 +124,7 @@ export function TimelineBlock(p: Props) {
     ctx?.scrollDelta.set(0);
     ctx?.lock.set(1);
     scheduleOnRN(lift);
+    scheduleOnRN(showLabel, 0, 0);
   };
   const finish = () => {
     'worklet';
@@ -140,6 +149,8 @@ export function TimelineBlock(p: Props) {
     if (s !== lastSnap.get()) {
       lastSnap.set(s);
       scheduleOnRN(tick);
+      if (mode.get() === 1) scheduleOnRN(showLabel, s, 0);
+      else scheduleOnRN(showLabel, 0, s);
     }
   };
 
@@ -238,11 +249,7 @@ export function TimelineBlock(p: Props) {
   });
   const binStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, -swipeX.get() / SWIPE_AT) }));
   const labelStyle = useAnimatedStyle(() => ({ opacity: mode.get() ? 1 : 0 }));
-  const labelProps = useAnimatedProps(() => {
-    const move = mode.get() === 1 ? pxToMin(moveNow()) : 0;
-    const longer = mode.get() === 2 ? pxToMin(resizeNow()) : 0;
-    return { text: `${hhmm(startMin + move)} – ${hhmm(endMin + move + longer)}` } as object;
-  });
+
 
   const t = keyText[tone];
   const compact = height < 56; // one line: title · time
@@ -257,7 +264,7 @@ export function TimelineBlock(p: Props) {
         <Animated.View
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`${title}${subtitle ? `, ${subtitle}` : ''}${done ? ', done' : ''}`}
+          accessibilityLabel={`${kind ? `${KIND_LABEL[kind]}, ` : ''}${title}${subtitle ? `, ${subtitle}` : ''}${done ? ', done' : ''}`}
           accessibilityHint={draggable ? 'Hold, then drag up or down to move. Swipe left to delete.' : undefined}
           style={[{ position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 2, paddingBottom: 3 }, blockStyle]}
         >
@@ -269,13 +276,32 @@ export function TimelineBlock(p: Props) {
               borderCurve: 'continuous',
               paddingHorizontal: 10,
               paddingVertical: compact ? 4 : 8,
-              justifyContent: compact ? 'center' : 'flex-start',
+              flexDirection: 'row',
+              alignItems: compact ? 'center' : 'flex-start',
+              gap: 8,
               opacity: done ? 0.55 : 1,
               overflow: 'hidden',
             }}
           >
-            {compact ? (
-              <Text numberOfLines={1} style={{ fontFamily: font.title, fontSize: 14, color: t.title, textDecorationLine: done ? 'line-through' : 'none' }}>
+            {kind ? (
+              <View
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: 10,
+                  backgroundColor: kindColors[kind].face,
+                  borderWidth: 1,
+                  borderColor: tone === 'light' ? paper.hair : 'rgba(255,255,255,0.35)', // a black badge still shows on a black key
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <SymbolView name={kindColors[kind].symbol as SFSymbol} size={10} weight="semibold" tintColor={kindColors[kind].icon} />
+              </View>
+            ) : null}
+            <View style={{ flex: 1 }}>
+              {compact ? (
+                <Text numberOfLines={1} style={{ fontFamily: font.title, fontSize: 14, color: t.title, textDecorationLine: done ? 'line-through' : 'none' }}>
                 {title}
                 {subtitle ? <Text style={{ fontFamily: font.medium, fontSize: 12, color: t.sub }}>{`  ${subtitle}`}</Text> : null}
               </Text>
@@ -291,6 +317,7 @@ export function TimelineBlock(p: Props) {
                 ) : null}
               </>
             )}
+            </View>
           </View>
 
           {/* Live time while dragging */}
@@ -301,12 +328,7 @@ export function TimelineBlock(p: Props) {
               labelStyle,
             ]}
           >
-            <AnimatedTextInput
-              editable={false}
-              animatedProps={labelProps}
-              defaultValue={`${hhmm(startMin)} – ${hhmm(endMin)}`}
-              style={{ fontFamily: font.capsBold, fontSize: 14, color: keyText.orange.title, padding: 0, fontVariant: ['tabular-nums'] }}
-            />
+            <Text style={{ fontFamily: font.capsBold, fontSize: 14, color: keyText.orange.title, fontVariant: ['tabular-nums'] }}>{label || `${hhmm(startMin)} – ${hhmm(endMin)}`}</Text>
           </Animated.View>
 
           {draggable ? (

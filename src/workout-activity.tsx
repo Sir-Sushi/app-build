@@ -21,7 +21,9 @@ import {
   widgetURL,
 } from '@expo/ui/swift-ui/modifiers';
 import type { LiveActivity, LiveActivityEnvironment, LiveActivityFactory } from 'expo-widgets';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';
+import { activeWorkout, setRestUntil, shiftRest } from '@/gym';
 
 /** What the lock screen shows during a workout. Times are epoch ms (props travel as JSON). */
 export type WorkoutActivityProps = {
@@ -175,9 +177,43 @@ export async function endWorkoutActivity() {
   lastSent = '';
 }
 
-/** Taps on the Live Activity's buttons ("tick", "rest-minus", "rest-plus", "rest-skip"), while the app process is alive. */
+// the live workout screen, while it's open: it handles taps itself (it knows last time's values and the rest bar)
+let screen: ((target: string) => void) | null = null;
+/** The workout screen takes the lock screen taps while it's mounted. Returns unregister. */
 export function onWorkoutActivityTap(listener: (target: string) => void) {
+  screen = listener;
+  return () => {
+    if (screen === listener) screen = null;
+  };
+}
+
+/**
+ * Taps on the Live Activity's buttons ("tick", "rest-minus", "rest-plus", "rest-skip"), for as long as the app process lives
+ * (registered once at the root). With the workout screen open it handles them; otherwise the rest keys are saved here and the
+ * card switches to the result it carried for that key (a tick needs the screen: it only switches the card).
+ */
+export function listenWorkoutActivityTaps(db: SQLiteDatabase) {
   // e.source is the activity's id, not 'WorkoutActivity'; this is the app's only Live Activity, so take every tap
-  const sub = widgets?.addUserInteractionListener((e) => listener(e.target));
+  const sub = widgets?.addUserInteractionListener((e) => {
+    if (__DEV__) console.log(`[live activity] tap ${e.target}${screen ? '' : ' (workout screen closed)'}`);
+    if (screen) return screen(e.target);
+    restTap(db, e.target).catch((err) => console.warn('Live Activity tap', err));
+  });
+  if (__DEV__ && !sub) console.log('[live activity] no expo-widgets module in this build: taps are not received');
   return () => sub?.remove();
+}
+
+async function restTap(db: SQLiteDatabase, target: string) {
+  const w = await activeWorkout(db);
+  if (w?.rest_until && target.startsWith('rest-')) {
+    const until = target === 'rest-skip' ? null : shiftRest(new Date(w.rest_until).getTime(), target === 'rest-minus' ? -15 : 15);
+    await setRestUntil(db, w.id, until);
+  }
+  const shown = lastSent ? (JSON.parse(lastSent) as WorkoutActivityProps) : null;
+  const next = shown?.next?.[target];
+  if (!next) return;
+  const { restSec, ...rest } = next;
+  // same as the build's native handler: a tick's rest starts now
+  const card: WorkoutActivityProps = restSec ? { ...rest, restFrom: Date.now(), restUntil: Date.now() + restSec * 1000 } : rest;
+  send(card);
 }

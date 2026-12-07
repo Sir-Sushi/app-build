@@ -16,11 +16,15 @@ export type Task = {
   done: number;
   done_at: string | null;
   source: string;
+  auto: number | null; // NULL = the scheduler may place it, 1 = it placed it, 0 = pinned by hand
+  priority: number | null; // 1 high … 3 low (AI estimate)
+  ai_min: number | null; // AI's duration estimate
+  deadline: string | null; // ISO; homework hand-in / exam day: never planned after it
 };
 
 export type TaskInput = Pick<Task, 'title' | 'notes' | 'due' | 'start' | 'duration_min' | 'repeat' | 'remind_min'>;
 
-const COLS = 'id, title, notes, due, start, duration_min, repeat, remind_min, notification_id, done, done_at, source';
+const COLS = 'id, title, notes, due, start, duration_min, repeat, remind_min, notification_id, done, done_at, source, auto, priority, ai_min, deadline';
 
 export const getTask = (db: SQLiteDatabase, id: number) =>
   db.getFirstAsync<Task>(`SELECT ${COLS} FROM tasks WHERE id = ?`, id);
@@ -52,17 +56,18 @@ export const recentDone = (db: SQLiteDatabase) =>
   db.getAllAsync<Task>(`SELECT ${COLS} FROM tasks WHERE done = 1 ORDER BY done_at DESC LIMIT 30`);
 
 export async function saveTask(db: SQLiteDatabase, input: TaskInput, id?: number) {
-  const args = [input.title, input.notes, input.due, input.start, input.duration_min, input.repeat, input.remind_min];
+  // a time you give it pins the task; without one the scheduler may place it
+  const args = [input.title, input.notes, input.due, input.start, input.duration_min, input.repeat, input.remind_min, input.start ? 0 : null];
   if (id) {
     await db.runAsync(
-      'UPDATE tasks SET title=?, notes=?, due=?, start=?, duration_min=?, repeat=?, remind_min=? WHERE id=?',
+      'UPDATE tasks SET title=?, notes=?, due=?, start=?, duration_min=?, repeat=?, remind_min=?, auto=? WHERE id=?',
       ...args,
       id,
     );
   } else {
     id = (
       await db.runAsync(
-        'INSERT INTO tasks (title, notes, due, start, duration_min, repeat, remind_min) VALUES (?,?,?,?,?,?,?)',
+        'INSERT INTO tasks (title, notes, due, start, duration_min, repeat, remind_min, auto) VALUES (?,?,?,?,?,?,?,?)',
         ...args,
       )
     ).lastInsertRowId;
@@ -71,9 +76,9 @@ export async function saveTask(db: SQLiteDatabase, input: TaskInput, id?: number
   return id;
 }
 
-/** Moves a time-blocked task (drag on the timeline). */
-export async function moveTask(db: SQLiteDatabase, id: number, start: Date, durationMin: number) {
-  await db.runAsync('UPDATE tasks SET start=?, due=?, duration_min=? WHERE id=?', start.toISOString(), ymd(start), durationMin, id);
+/** Moves a time-blocked task (drag on the timeline). Moved by hand = pinned; the scheduler passes `auto` = 1. */
+export async function moveTask(db: SQLiteDatabase, id: number, start: Date | null, durationMin: number, auto: 0 | 1 | null = 0) {
+  await db.runAsync('UPDATE tasks SET start=?, due=COALESCE(?, due), duration_min=?, auto=? WHERE id=?', start?.toISOString() ?? null, start ? ymd(start) : null, durationMin, auto, id);
   await rescheduleReminder(db, id);
 }
 
@@ -104,7 +109,7 @@ export async function deleteTask(db: SQLiteDatabase, task: Task) {
 export async function moveOverdueToToday(db: SQLiteDatabase) {
   const today = ymd(new Date());
   const ids = await db.getAllAsync<{ id: number }>('SELECT id FROM tasks WHERE done=0 AND due < ?', today);
-  await db.runAsync('UPDATE tasks SET due=?, start=NULL WHERE done=0 AND due < ?', today, today);
+  await db.runAsync('UPDATE tasks SET due=?, start=NULL, auto=NULL WHERE done=0 AND due < ?', today, today);
   for (const { id } of ids) await rescheduleReminder(db, id);
 }
 

@@ -61,7 +61,7 @@ export function MealKeys({ date, meal, entries, onChanged }: { date: string; mea
         );
       if (o === 'Confirm planned (eaten)') router.push({ pathname: '/food-confirm', params: { date, meal } });
       if (o === 'AI photo key…')
-        Alert.prompt('Gemini API key', 'Free from aistudio.google.com. Used by Camera to estimate food from a photo. Stored on this phone only. Leave empty to remove it.', (k) => setAiKey(db, k?.trim() || null), 'secure-text');
+        Alert.prompt('Gemini API key', 'Free from aistudio.google.com. Used to estimate food from a photo and to sort new Gmail. Stored on this phone only. Leave empty to remove it.', (k) => setAiKey(db, k?.trim() || null), 'secure-text');
     });
   };
 

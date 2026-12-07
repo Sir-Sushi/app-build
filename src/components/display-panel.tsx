@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Text, View, type ViewStyle } from 'react-native';
 import { GlassCase } from '@/components/glass-case';
 import { Led } from '@/components/led';
-import { daySlots, slotRange, STRIP_SLOTS, type Slot } from '@/lib/day-strip';
-import { font, orange, paper, radius, space } from '@/lib/theme';
+import type { DayKind } from '@/lib/day-items';
+import { daySlots, slotKinds, slotRange, STRIP_SLOTS, type Slot } from '@/lib/day-strip';
+import { font, kindColors, orange, paper, radius, space } from '@/lib/theme';
 
 const OFF = '#2C2B29'; // unlit LED
 const GHOST = '#2E2D2A'; // unlit dots of the clock digits
@@ -16,6 +17,9 @@ const SLOT: Record<Slot, string> = {
   schoolPast: '#77746E',
   cancelled: 'transparent', // drawn as a dim ring
 };
+// which colour a half hour takes when several things share it
+const DOT_ORDER = ['workout', 'study', 'homework', 'meal', 'task', 'event'] as const satisfies readonly DayKind[];
+const LEGEND = { school: 'School', workout: 'Gym', study: 'Study', homework: 'Homework', meal: 'Meals', task: 'Tasks', event: 'Events' } as const;
 const caps = { fontFamily: font.caps, fontSize: 12, letterSpacing: 1.5, color: paper.displayText, textTransform: 'uppercase' as const };
 const clock = { fontFamily: font.dot, fontSize: 72, lineHeight: 78 };
 
@@ -36,7 +40,7 @@ export function DisplayPanel({
   next: string | null;
   nextLabel?: string;
   openTasks: number;
-  items: Span[];
+  items: (Span & { kind: DayKind })[];
   school?: (Span & { cancelled?: boolean })[];
 }) {
   const now = useNow();
@@ -44,6 +48,9 @@ export function DisplayPanel({
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
   const slots = daySlots(items, now, school);
+  const kinds = slotKinds(items, now, DOT_ORDER);
+  const shown = DOT_ORDER.filter((k) => kinds.includes(k) && k !== 'task' && k !== 'event'); // the legend: coloured kinds on the strip today
+  const dot = (s: Slot, i: number) => (kinds[i] && (s === 'busy' || s === 'past') ? kindColors[kinds[i]].dot : SLOT[s]);
   const bracket = slotRange(school, now);
 
   return (
@@ -85,7 +92,8 @@ export function DisplayPanel({
               flex: 1,
               aspectRatio: 1,
               borderRadius: 99,
-              backgroundColor: SLOT[s],
+              backgroundColor: dot(s, i),
+              opacity: s === 'past' && kinds[i] ? 0.45 : 1,
               borderWidth: s === 'cancelled' ? 1.5 : 0,
               borderColor: '#4A4945',
               boxShadow: s === 'now' ? `0 0 6px ${orange.base}` : undefined,
@@ -100,6 +108,16 @@ export function DisplayPanel({
           </Text>
         ))}
       </View>
+      {shown.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space.m, rowGap: 4, marginTop: space.s }}>
+          {[...(school.length ? (['school'] as const) : []), ...shown].map((k) => (
+            <View key={k} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: k === 'school' ? SLOT.school : kindColors[k].dot }} />
+              <Text style={[caps, { fontSize: 11, color: paper.displayMute }]}>{LEGEND[k]}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </DisplayShell>
   );
 }

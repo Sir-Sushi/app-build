@@ -10,6 +10,7 @@ import { fromYmd, ymd } from '@/lib/dates';
 import { REPEAT_LABELS, REPEATS, type Repeat } from '@/lib/repeat';
 import { colors, space } from '@/lib/theme';
 import { deleteTask, getTask, saveTask, type Task } from '@/tasks';
+import { runScheduler } from '@/scheduler';
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180].map((m) => ({ value: m, label: m < 60 ? `${m} min` : `${m / 60} h` }));
 const REMINDERS = [
@@ -81,6 +82,7 @@ export default function TaskEditor() {
         },
         id,
       );
+      runScheduler(db); // a new or changed task may need a slot
       router.back();
     } catch (e) {
       setSaving(false);

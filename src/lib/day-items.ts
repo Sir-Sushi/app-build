@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { deleteEvent } from '@/calendar';
+import { deleteEvent, routineIdOf, WORKOUT_TAG } from '@/calendar';
 import { fmtTime } from '@/lib/dates';
 import type { KeyTone } from '@/lib/theme';
 import { mealLabel } from '@/lib/nutrition';
@@ -7,8 +7,12 @@ import type { DayEvent, PlannedMeal } from '@/lib/use-day-data';
 import { deleteWithUndo } from '@/lib/undo';
 import { deleteTask, type Task } from '@/tasks';
 
+/** What an item is, for its symbol on the Day rail. */
+export type DayKind = 'meal' | 'workout' | 'homework' | 'study' | 'task' | 'event';
+
 export type DayItem = {
   key: string;
+  kind: DayKind;
   start: Date | null; // null = all-day
   end: Date | null;
   title: string;
@@ -28,6 +32,7 @@ export function dayItems(events: DayEvent[], blockTasks: Task[], meals: PlannedM
       const en = new Date(e.event.endDate);
       return {
         key: `e${e.event.id}${e.event.startDate}`,
+        kind: (routineIdOf(e.event.notes) || e.event.notes?.includes(WORKOUT_TAG) ? 'workout' : 'event') as DayKind,
         start: e.event.allDay ? null : s,
         end: e.event.allDay ? null : en,
         title: e.event.title,
@@ -41,10 +46,11 @@ export function dayItems(events: DayEvent[], blockTasks: Task[], meals: PlannedM
       const s = new Date(t.start!);
       return {
         key: `t${t.id}`,
+        kind: (t.source === 'webuntis' ? 'homework' : t.source === 'study' ? 'study' : 'task') as DayKind,
         start: s,
         end: new Date(s.getTime() + t.duration_min * 60000),
         title: t.title,
-        sub: `Task · ${t.duration_min} min`,
+        sub: `${t.source === 'webuntis' ? 'Homework' : t.source === 'study' ? 'Study' : 'Task'} · ${t.duration_min} min`,
         own: true,
         editable: true,
         task: t,
@@ -55,10 +61,12 @@ export function dayItems(events: DayEvent[], blockTasks: Task[], meals: PlannedM
       const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, min);
       return {
         key: `m${m.meal}`,
+        kind: 'meal' as DayKind,
         start: s,
         end: new Date(s.getTime() + 30 * 60000),
         title: mealLabel(m.meal),
-        sub: `Planned · ${m.items.map((i) => i.name.split(' · ')[0]).join(', ')} · ${Math.round(m.kcal)} kcal`,
+        // a timed meal with no food yet shows what to aim for
+        sub: m.aim ? `Aim ${Math.round(m.aim.kcal)} kcal · ${Math.round(m.aim.protein)} g protein` : `Planned · ${m.items.map((i) => i.name.split(' · ')[0]).join(', ')} · ${Math.round(m.kcal)} kcal`,
         own: true,
         editable: false,
         meal: m,

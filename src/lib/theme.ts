@@ -84,6 +84,16 @@ export const lessonColors = {
   homework: '#2F5FCF', // badge behind a white book symbol
 };
 
+/** Each kind of Day item: its symbol badge (face, symbol colour ≥3:1 on it) and its dot on Today's black display (≥3:1 on it). */
+export const kindColors = {
+  meal: { face: '#DDEFE4', icon: '#2E7D57', symbol: 'fork.knife', dot: '#3FA36B' },
+  workout: { face: '#5B47C9', icon: '#FFFFFF', symbol: 'dumbbell.fill', dot: '#9584F0' },
+  homework: { face: lessonColors.homework, icon: '#FFFFFF', symbol: 'book.closed.fill', dot: '#5B84E8' },
+  study: { face: orange.edge, icon: '#FFFFFF', symbol: 'graduationcap.fill', dot: '#C2552A' },
+  task: { face: paper.key, icon: paper.ink, symbol: 'checklist', dot: '#6E6C67' },
+  event: { face: paper.key, icon: paper.ink, symbol: 'calendar', dot: '#6E6C67' },
+} as const;
+
 /** Camera screens: a black ground with white text, whatever the camera shows. */
 export const camera = { ground: '#000000', text: '#FFFFFF' };
 

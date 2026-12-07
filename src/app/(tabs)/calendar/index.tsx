@@ -12,12 +12,12 @@ import { taskDaysBetween } from '@/tasks';
 export default function CalendarScreen() {
   const db = useSQLiteContext();
   const [day, setDay] = useState(() => startOfDay(new Date()));
-  const [month, setMonth] = useState(true);
+  const [month, setMonth] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [version, setVersion] = useState(0);
 
-  // Opening the tab starts on the month; tapping a day shows that day.
-  useFocusEffect(useCallback(() => setMonth(true), []));
+  // Opening the tab starts on the week strip and the day; pull the strip down (or tap its handle) for the month.
+  useFocusEffect(useCallback(() => setMonth(false), []));
 
   // Dots for every day in the visible month grid (covers the week strip too).
   const gridKey = ymd(monthGrid(day)[0]);

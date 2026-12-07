@@ -65,7 +65,8 @@ export async function addWorkoutEvent(title: string, start: Date, end: Date, not
   try {
     const planner = await ensurePlannerCalendar();
     // ISO strings: objects from getCalendars lack the JS wrapper that stringifies Dates
-    const ev = await planner.createEvent({ title, startDate: start.toISOString(), endDate: end.toISOString(), notes });
+    const ev = await planner.createEvent({ title, startDate: start.toISOString(), endDate: end.toISOString(), notes: `${notes}
+${WORKOUT_TAG}` });
     return ev.id;
   } catch {
     return null;
@@ -78,6 +79,16 @@ export async function scheduleRoutine(routineId: number, name: string, start: Da
   return planner.addEventWithForm({ title: name, startDate: start.toISOString(), endDate: new Date(start.getTime() + 75 * 60000).toISOString(), notes: `${ROUTINE_TAG}${routineId}` });
 }
 export const ROUTINE_TAG = 'aio:routine:';
+/** In the notes of a finished workout's event. */
+export const WORKOUT_TAG = 'aio:workout';
+/** In the notes of events the scheduler placed (gym slots); it may move those. */
+export const AUTO_TAG = 'aio:auto';
+
+/** A Planner event written without the iOS form (the scheduler's gym slots). Returns its id. */
+export async function createPlannerEvent(title: string, start: Date, end: Date, notes: string) {
+  const planner = await ensurePlannerCalendar();
+  return (await planner.createEvent({ title, startDate: start.toISOString(), endDate: end.toISOString(), notes })).id;
+}
 export const routineIdOf = (notes: string | null | undefined) => {
   const m = notes?.match(/aio:routine:(\d+)/);
   return m ? Number(m[1]) : null;
@@ -104,7 +115,9 @@ export function moveEvent(event: CalEvent, start: Date, end: Date): Promise<bool
       ? event.getOccurrenceSync({ instanceStartDate: event.startDate, futureEvents })
       : event;
     // ISO strings: events from Calendar.listEvents lack the JS wrapper that stringifies Dates, so Date objects fail natively.
-    await target.update({ startDate: start.toISOString(), endDate: end.toISOString() });
+    // A block the scheduler placed is pinned once you move it: the tag goes, so it is never moved for you again.
+    const pin = event.notes?.includes(AUTO_TAG) ? { notes: event.notes.replace(AUTO_TAG, '').trim() } : {};
+    await target.update({ startDate: start.toISOString(), endDate: end.toISOString(), ...pin });
     return true;
   };
   if (!event.recurrenceRule) return apply(false);

@@ -13,7 +13,7 @@ import { Led } from '@/components/led';
 import { MealKeys } from '@/components/meal-keys';
 import { PaperTitle, SectionHead } from '@/components/section-head';
 import { WaterGauge } from '@/components/water-gauge';
-import { adaptiveSuggestion, dayLogs, deleteLog, getProfile, getTargets, getWaterGoal, saveGoal, setWater as saveWater, waterOn, type FoodLog } from '@/food';
+import { adaptiveSuggestion, dayLogs, deleteLog, mealSlots, type MealPlanSlot, getProfile, getTargets, getWaterGoal, saveGoal, setWater as saveWater, waterOn, type FoodLog } from '@/food';
 import { fmtShortDay, sameDay, ymd } from '@/lib/dates';
 import { MEALS, sum, type Profile, type Targets } from '@/lib/nutrition';
 import { onDeleteCommitted, deleteWithUndo, useUndo } from '@/lib/undo';
@@ -31,12 +31,14 @@ export default function Food() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [water, setWater] = useState({ ml: 0, goal: 3000, date: '' });
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
+  const [slots, setSlots] = useState<MealPlanSlot[]>([]); // when to eat and how much, from the scheduler
   const [meal, setMeal] = useState<string>(currentMeal); // the meal the keys and the list below act on
   const { hidden } = useUndo();
   const date = ymd(day);
 
   const reload = useCallback(async () => {
-    const [l, t, p, ml, goal] = await Promise.all([dayLogs(db, date), getTargets(db), getProfile(db), waterOn(db, date), getWaterGoal(db)]);
+    const [l, t, p, ml, goal, sl] = await Promise.all([dayLogs(db, date), getTargets(db), getProfile(db), waterOn(db, date), getWaterGoal(db), mealSlots(db, date)]);
+    setSlots(sl);
     setLogs(l);
     setTargets(t);
     setProfile(p);
@@ -107,6 +109,7 @@ export default function Food() {
           const entries = shown.filter((l) => l.meal === m.id);
           const kcal = Math.round(sum(entries.filter((e) => !e.planned)).kcal);
           const planned = entries.some((e) => e.planned);
+          const slot = entries.length ? undefined : slots.find((x) => x.meal === m.id); // timed, nothing logged yet
           const on = m.id === meal;
           const first = idx === 0;
           const last = idx === MEALS.length - 1;
@@ -165,7 +168,7 @@ export default function Food() {
                     accessibilityRole="button"
                     accessibilityState={{ expanded: on }}
                     accessibilityHint={on ? 'Opens the meal in detail' : 'Shows this meal'}
-                    accessibilityLabel={`${m.label},${entries.length ? `${kcal} kilocalories` : 'nothing logged'}${planned ? ', planned food waiting' : ''}`}
+                    accessibilityLabel={`${m.label},${entries.length ? `${kcal} kilocalories` : slot ? `planned at ${slot.time}, aim ${Math.round(slot.kcal)} kilocalories` : 'nothing logged'}${planned ? ', planned food waiting' : ''}`}
                     style={({ pressed }) => ({
                       ...(on ? keys.light : {}),
                       flex: 1,
@@ -195,12 +198,13 @@ export default function Food() {
                       style={{
                         fontFamily: font.capsBold,
                         fontSize: 15,
-                        color: entries.length ? paper.ink : paper.faint,
+                        color: entries.length ? paper.ink : slot ? paper.mute : paper.faint,
                         fontVariant: ['tabular-nums'],
                       }}
                     >
-                      {entries.length ? kcal : '–'}
+                      {entries.length ? kcal : slot ? slot.time : '–'}
                       {entries.length ? <Text style={{ ...type.caps, fontSize: 11 }}> kcal</Text> : null}
+                      {slot ? <Text style={{ ...type.caps, fontSize: 11 }}> · {Math.round(slot.kcal)} kcal</Text> : null}
                     </Text>
                   </Pressable>
                   <Pressable

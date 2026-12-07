@@ -1,17 +1,19 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
-import { SymbolView } from 'expo-symbols';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { scheduleRoutine } from '@/calendar';
 import { HeaderButton } from '@/components/header-button';
+import { GymWeek } from '@/components/gym-week';
 import { KeyRow } from '@/components/key-row';
+import { NewRoutineTile, RoutineTile, TileGrid } from '@/components/routine-tile';
 import { WorkoutCard } from '@/components/workout-card';
 import { PaperTitle, SectionHead } from '@/components/section-head';
 import { activeWorkout, createFolder, deleteFolder, deleteRoutine, listFolders, listRoutines, moveRoutine, workoutCards, renameFolder, type Folder, type Routine, type Workout, type WorkoutCard as Card } from '@/gym';
 import { fmtShortDay } from '@/lib/dates';
 import { beginWorkout } from '@/lib/start-workout';
-import { font, keys, keyText, paper, radius, space, type } from '@/lib/theme';
+import { gymWeek, onScheduled, type GymSlot } from '@/scheduler';
+import { paper, space, type } from '@/lib/theme';
 
 type RoutineRow = Routine & { exercises: string | null };
 
@@ -21,10 +23,12 @@ export default function Gym() {
   const [routines, setRoutines] = useState<RoutineRow[]>([]);
   const [recent, setRecent] = useState<Card[]>([]);
   const [active, setActive] = useState<Workout | null>(null);
+  const [week, setWeek] = useState<GymSlot[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
   const reload = useCallback(async () => {
-    const [f, r, w, a] = await Promise.all([listFolders(db), listRoutines(db), workoutCards(db, 1000), activeWorkout(db)]);
+    const [f, r, w, a, g] = await Promise.all([listFolders(db), listRoutines(db), workoutCards(db, 1000), activeWorkout(db), gymWeek(db)]);
+    setWeek(g);
     setFolders(f);
     setRoutines(r);
     setRecent(w);
@@ -35,6 +39,7 @@ export default function Gym() {
       reload();
     }, [reload]),
   );
+  useEffect(() => onScheduled(reload), [reload]); // the scheduler placed or moved gym slots
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(t);
@@ -66,30 +71,15 @@ export default function Gym() {
 
   const newFolder = () => Alert.prompt('New folder', 'e.g. Push Pull Legs', (name) => name?.trim() && createFolder(db, name.trim()).then(reload));
 
-  // tap the routine to edit it; the orange key starts it; the ellipsis holds the rest
-  const routineKey = (r: RoutineRow) => (
-    <KeyRow
+  // tap the tile to edit it; play starts it; hold it for the rest
+  const routineTile = (r: RoutineRow) => (
+    <RoutineTile
       key={r.id}
-      tone="black"
-      title={r.name}
-      sub={r.exercises ?? 'No exercises'}
-      onPress={() => router.push({ pathname: '/routine', params: { id: r.id } })}
-      right={
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}>
-          <Pressable
-            onPress={() => beginWorkout(db, r.id)}
-            accessibilityRole="button"
-            accessibilityLabel={`Start ${r.name}`}
-            hitSlop={6}
-            style={({ pressed }) => ({ ...keys.orange, borderRadius: radius.s + 2, paddingHorizontal: space.m, height: 36, justifyContent: 'center', transform: [{ translateY: pressed ? 2 : 0 }] })}
-          >
-            <Text style={{ fontFamily: font.title, fontSize: 14, color: keyText.orange.title }}>Start</Text>
-          </Pressable>
-          <Pressable onPress={() => routineMenu(r)} accessibilityRole="button" accessibilityLabel={`${r.name} options`} hitSlop={6} style={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
-            <SymbolView name="ellipsis" size={17} weight="bold" tintColor={keyText.black.title} />
-          </Pressable>
-        </View>
-      }
+      name={r.name}
+      exercises={r.exercises}
+      onOpen={() => router.push({ pathname: '/routine', params: { id: r.id } })}
+      onStart={() => beginWorkout(db, r.id)}
+      onMenu={() => routineMenu(r)}
     />
   );
   const loose = routines.filter((r) => r.folder_id == null || !folders.some((f) => f.id === r.folder_id));
@@ -104,7 +94,6 @@ export default function Gym() {
             <HeaderButton icon="chart.xyaxis.line" label="Statistics" onPress={() => router.push('/stats')} />
             <HeaderButton icon="ruler" label="Body weight and measurements" onPress={() => router.push('/body')} />
             <HeaderButton icon="list.bullet" label="Exercise library" onPress={() => router.push('/exercises')} />
-            <HeaderButton icon="plus" label="New routine" filled onPress={() => router.push('/routine')} />
           </>
         }
       />
@@ -115,6 +104,22 @@ export default function Gym() {
         <KeyRow tone="orange" title="Start empty workout" sub="Add exercises as you go" onPress={() => beginWorkout(db)} />
       )}
 
+      <SectionHead title="This week" meta={week.length ? `${week.filter((g) => g.done).length} of ${week.length} done` : undefined} />
+      {!week.length ? <Text style={{ ...type.small, paddingHorizontal: space.l }}>No gym planned this week.</Text> : null}
+      {week.length ? (
+        <GymWeek
+          week={week}
+          now={new Date(now)}
+          // a done workout opens its details; a planned one opens its routine (fill in an empty one)
+          onOpen={(g) =>
+            g.workoutId != null
+              ? router.push({ pathname: '/history/[id]', params: { id: g.workoutId } })
+              : g.routineId != null && router.push({ pathname: '/routine', params: { id: g.routineId } })
+          }
+          onStart={active ? undefined : (g) => beginWorkout(db, g.routineId ?? undefined)}
+        />
+      ) : null}
+
       <SectionHead
         title="Routines"
         right={
@@ -123,8 +128,10 @@ export default function Gym() {
           </Pressable>
         }
       />
-      {!routines.length ? <Text style={{ ...type.small, paddingHorizontal: space.l }}>No routines yet. Tap + to build one, e.g. Push, Pull, Legs.</Text> : null}
-      {loose.map(routineKey)}
+      <TileGrid>
+        {loose.map(routineTile)}
+        <NewRoutineTile onPress={() => router.push('/routine')} />
+      </TileGrid>
       {folders.map((f) => (
         <View key={f.id}>
           <Pressable onPress={() => folderMenu(f)} accessibilityRole="button" accessibilityHint="Rename or delete folder" style={{ paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.s }}>
@@ -132,7 +139,7 @@ export default function Gym() {
               {f.name} · {routines.filter((r) => r.folder_id === f.id).length}
             </Text>
           </Pressable>
-          {routines.filter((r) => r.folder_id === f.id).map(routineKey)}
+          <TileGrid>{routines.filter((r) => r.folder_id === f.id).map(routineTile)}</TileGrid>
         </View>
       ))}
 

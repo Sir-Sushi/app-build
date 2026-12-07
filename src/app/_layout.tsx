@@ -13,6 +13,8 @@ import { font, paper } from '@/lib/theme';
 import { requestNotificationAccess } from '@/notifications';
 import { UndoToast } from '@/components/undo-toast';
 import { syncGmail } from '@/gmail';
+import { runScheduler } from '@/scheduler';
+import { listenWorkoutActivityTaps } from '@/workout-activity';
 import { syncUntis } from '@/webuntis';
 
 // The device body is always warm paper (light): native pickers, sheets and keyboards follow it.
@@ -30,14 +32,17 @@ const modalHeader = {
   contentStyle: { backgroundColor: paper.body },
 };
 
-/** WebUntis + Gmail refresh-on-open: on launch and every time the app is opened again (back from the background). A sync still
- * running is joined, not doubled (both syncs are single-flight). */
+/** WebUntis + Gmail refresh-on-open: on launch and every time the app is opened again (back from the background), then the
+ * scheduler plans the week with what came in. A sync still running is joined, not doubled (all three are single-flight). */
 function UntisAutoSync() {
   const db = useSQLiteContext();
+  useEffect(() => listenWorkoutActivityTaps(db), [db]); // lock screen workout keys, on any screen
   useEffect(() => {
     const run = () => {
-      syncUntis(db).catch(() => {}); // the outcome is saved and shown on the WebUntis screen
-      syncGmail(db).catch(() => {}); // only mail new since last time; outcome shown on Today and the Gmail screen
+      Promise.allSettled([
+        syncUntis(db), // the outcome is saved and shown on the WebUntis screen
+        syncGmail(db), // only mail new since last time; outcome shown on Today and the Gmail screen
+      ]).then(() => runScheduler(db));
     };
     run();
     let prev = AppState.currentState;

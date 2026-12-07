@@ -4,7 +4,7 @@ import { addDays, ymd } from '@/lib/dates';
 import { adaptiveTdee, macrosFor, MEALS, parseOff, per100Of, scale, sum, type Nutrients, type OffProduct, type ParsedFood, type Profile, type Targets, type DayRow } from '@/lib/nutrition';
 
 export type Food = Nutrients & { id: number; barcode: string | null; name: string; brand: string | null; source: 'off' | 'custom' | 'recipe'; serving_g: number | null; serving_label: string | null; servings: number | null };
-export type FoodLog = Nutrients & { id: number; date: string; meal: string; food_id: number | null; name: string; grams: number | null; planned: number; time: string | null };
+export type FoodLog = Nutrients & { id: number; date: string; meal: string; food_id: number | null; name: string; grams: number | null; planned: number; time: string | null; auto: number | null };
 export type SavedMeal = { id: number; name: string; items: number; kcal: number };
 
 const N = 'kcal, protein, carbs, fat, fibre, sugar, salt';
@@ -125,6 +125,13 @@ export const logFood = (db: SQLiteDatabase, food: Food, grams: number, date: str
   insertLog(db, date, meal, food.id, food.brand ? `${food.name} · ${food.brand}` : food.name, grams, scale(food, grams), planned);
 
 /** Logs a food that isn't in the database (an AI photo estimate): its own name, grams and nutrients. */
+/** A food the scheduler planned (auto = 1, so it may replace it): `grams` of `food` at `time` (HH:MM). */
+export const planAutoFood = (db: SQLiteDatabase, date: string, meal: string, time: string, food: Food, grams: number) =>
+  db.runAsync(
+    `INSERT INTO food_logs (date, meal, food_id, name, grams, ${N}, planned, time, created_at, auto) VALUES (?,?,?,?,?, ?,?,?,?,?,?,?, 1,?,?, 1)`,
+    date, meal, food.id, food.brand ? `${food.name} · ${food.brand}` : food.name, grams, ...nVals(scale(food, grams)), time, new Date().toISOString(),
+  );
+
 export const logLoose = (db: SQLiteDatabase, date: string, meal: string, name: string, grams: number | null, n: Nutrients) => insertLog(db, date, meal, null, name, grams, n, false);
 export const quickAdd = (db: SQLiteDatabase, date: string, meal: string, name: string, n: Nutrients) => insertLog(db, date, meal, null, name, null, n, false);
 
@@ -132,7 +139,7 @@ export const quickAdd = (db: SQLiteDatabase, date: string, meal: string, name: s
 export async function updateLog(db: SQLiteDatabase, log: FoodLog, grams: number | null, meal: string, eaten: boolean) {
   const n = grams != null && log.grams ? scale(log, (grams / log.grams) * 100) : log; // scale() multiplies by its 2nd arg / 100
   await db.runAsync(
-    `UPDATE food_logs SET grams=?, meal=?, kcal=?, protein=?, carbs=?, fat=?, fibre=?, sugar=?, salt=?, planned=?, time=? WHERE id=?`,
+    `UPDATE food_logs SET grams=?, meal=?, kcal=?, protein=?, carbs=?, fat=?, fibre=?, sugar=?, salt=?, planned=?, time=?, auto=NULL WHERE id=?`, // touched by hand: the scheduler leaves it alone
     grams ?? log.grams, meal, ...nVals(n), eaten ? 0 : log.planned, eaten ? null : log.time, log.id,
   );
 }
@@ -145,12 +152,23 @@ export async function copyMeal(db: SQLiteDatabase, from: string, meal: string, t
   return rows.length;
 }
 
-/** Planned meals of a day for Today: one entry per meal, at its time. */
+/** A meal the scheduler timed, with its share of the day's goal (settings key below, per date). */
+export type MealPlanSlot = { meal: string; time: string; kcal: number; protein: number; carbs: number; fat: number };
+export const MEAL_SLOTS_KEY = 'meal_slots';
+export const mealSlots = async (db: SQLiteDatabase, date: string) => (await getSetting<Record<string, MealPlanSlot[]>>(db, MEAL_SLOTS_KEY, {}))[date] ?? [];
+
+/** Planned meals of a day for Today: one entry per meal, at its time; a timed meal with no food yet has no items and its aim. */
 export async function plannedMeals(db: SQLiteDatabase, date: string) {
-  const rows = await db.getAllAsync<FoodLog>('SELECT * FROM food_logs WHERE date=? AND planned=1 ORDER BY time, id', date);
+  const [rows, eaten, slots] = await Promise.all([
+    db.getAllAsync<FoodLog>('SELECT * FROM food_logs WHERE date=? AND planned=1 ORDER BY time, id', date),
+    db.getAllAsync<{ meal: string }>('SELECT DISTINCT meal FROM food_logs WHERE date=? AND planned=0', date),
+    mealSlots(db, date),
+  ]);
   const byMeal = new Map<string, FoodLog[]>();
   for (const r of rows) byMeal.set(r.meal, [...(byMeal.get(r.meal) ?? []), r]);
-  return [...byMeal.entries()].map(([meal, items]) => ({ meal, time: items[0].time ?? mealTime(meal), items, kcal: sum(items).kcal }));
+  const planned = [...byMeal.entries()].map(([meal, items]) => ({ meal, time: items[0].time ?? mealTime(meal), items, kcal: sum(items).kcal, aim: null as MealPlanSlot | null }));
+  const open = slots.filter((s) => !byMeal.has(s.meal) && !eaten.some((e) => e.meal === s.meal));
+  return [...planned, ...open.map((s) => ({ meal: s.meal, time: s.time, items: [] as FoodLog[], kcal: s.kcal, aim: s }))].sort((a, b) => a.time.localeCompare(b.time));
 }
 
 // ---------- saved meals ----------

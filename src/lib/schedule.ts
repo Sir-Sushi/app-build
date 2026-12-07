@@ -1,0 +1,162 @@
+// Smart scheduling, the pure part (no React Native), so scripts/selfcheck.ts can test it. Times are epoch ms.
+// Rules: docs/research/06-smart-scheduling.md.
+
+export type Span = { start: number; end: number };
+/** Something to place: `minutes` long, inside [earliest, deadline]. Lower `rank` goes first among equal deadlines. */
+export type Job = { key: string; minutes: number; earliest: number; deadline: number; rank: number; late?: boolean }; // late: past its deadline, take the next free time rather than none
+
+export const BUFFER_MIN = 15;
+const MIN = 60000;
+
+/** Where blocks may go on `day` (local midnight): school days from the last lesson + buffer to 21:00, else 10:00–20:00. */
+export function dayWindow(day: Date, lessons: Span[]): Span {
+  const at = (h: number, m = 0) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
+  if (!lessons.length) return { start: at(10), end: at(20) };
+  return { start: Math.max(...lessons.map((l) => l.end)) + BUFFER_MIN * MIN, end: at(21) };
+}
+
+/** `windows` minus `busy`, each busy span padded by the buffer on both sides. */
+export function freeSlots(windows: Span[], busy: Span[]): Span[] {
+  const pad = busy.map((b) => ({ start: b.start - BUFFER_MIN * MIN, end: b.end + BUFFER_MIN * MIN })).sort((a, b) => a.start - b.start);
+  const out: Span[] = [];
+  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
+    let from = w.start;
+    for (const b of pad) {
+      if (b.end <= from || b.start >= w.end) continue;
+      if (b.start > from) out.push({ start: from, end: b.start });
+      from = Math.max(from, b.end);
+    }
+    if (from < w.end) out.push({ start: from, end: w.end });
+  }
+  return out;
+}
+
+/** True when `s` lies inside one free slot (an existing block that can stay where it is). */
+export const fits = (s: Span, free: Span[]) => free.some((f) => f.start <= s.start && s.end <= f.end);
+
+/**
+ * Greedy first fit: earliest deadline first, then rank, then shorter first; each job takes the earliest free time that
+ * fits before its deadline, and a buffer after it. Returns start times by key, and the keys that didn't fit.
+ */
+export function plan(jobs: Job[], free: Span[]) {
+  const slots = free.map((f) => ({ ...f })).sort((a, b) => a.start - b.start);
+  const placed = new Map<string, number>();
+  const unplaced: string[] = [];
+  const order = [...jobs].sort((a, b) => a.deadline - b.deadline || a.rank - b.rank || a.minutes - b.minutes);
+  for (const j of order) {
+    const len = j.minutes * MIN;
+    const fitsIn = (until: number) => (s: Span) => Math.max(s.start, j.earliest) + len <= Math.min(s.end, until);
+    let i = slots.findIndex(fitsIn(j.deadline));
+    if (i < 0 && j.late) i = slots.findIndex(fitsIn(Infinity));
+    if (i < 0) {
+      unplaced.push(j.key);
+      continue;
+    }
+    const s = slots[i];
+    const st = Math.max(s.start, j.earliest);
+    placed.set(j.key, st);
+    // what's left of the slot: before the block, and after it plus the buffer
+    const rest = [
+      { start: s.start, end: st - BUFFER_MIN * MIN },
+      { start: st + len + BUFFER_MIN * MIN, end: s.end },
+    ].filter((r) => r.end - r.start >= 15 * MIN);
+    slots.splice(i, 1, ...rest);
+  }
+  return { placed, unplaced };
+}
+
+/** Days before an exam for n study sessions (n is clamped to 1–5). */
+export function studyOffsets(n: number) {
+  const k = Math.min(5, Math.max(1, Math.round(n) || 3));
+  return [[1], [3, 1], [7, 3, 1], [14, 7, 3, 1], [14, 7, 5, 3, 1]][k - 1];
+}
+
+/** Which part of the gym split a routine or workout name belongs to (-1: none). "Arms & core" matches "Arm day" or "Core",
+ * "Legs" matches "Leg day". */
+export function partOf(split: string[], name: string) {
+  const n = name.toLowerCase();
+  return split.findIndex((p) =>
+    p
+      .toLowerCase()
+      .split(/[\s&/,+]+/)
+      .filter(Boolean)
+      .some((w) => n.includes(w.replace(/s$/, ''))),
+  );
+}
+
+/** `count` days spread evenly over `days` (in order), e.g. 3 of Mon–Sun → Mon, Wed, Fri. */
+export function spreadDays<T>(days: T[], count: number): T[] {
+  if (count <= 0 || !days.length) return [];
+  if (count >= days.length) return days;
+  return Array.from({ length: count }, (_, i) => days[Math.floor((i * days.length) / count)]);
+}
+
+// ---------- meals ----------
+
+export type MealSlot = { meal: string; at: number };
+const MEAL_MIN = 30;
+/** Share of the day's food per meal; only the meals of the day count, so they always add up to the whole day. */
+export const MEAL_WEIGHT: Record<string, number> = { breakfast: 25, lunch: 30, snacks: 15, pre: 10, post: 20, dinner: 30 };
+
+/**
+ * When to eat on `day` around school and the gym: breakfast 45 min before school (else 09:00), lunch from 12:30 in the first
+ * gap that fits (a lunch break, else after school), pre-workout 1 h before the gym, post-workout 15 min after it, dinner from
+ * 19:00 (1½ h after post-workout; when that's after 21:00, dinner is the post-workout meal), a snack between lunch and dinner
+ * on days without pre-workout. Meals never overlap a lesson.
+ */
+export function mealTimes(day: Date, lessons: Span[], gym: Span | null): MealSlot[] {
+  const at = (h: number, m = 0) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
+  const clash = (t: number) => lessons.find((l) => t < l.end && t + MEAL_MIN * MIN > l.start);
+  const free = (t: number) => {
+    for (let l = clash(t); l; l = clash(t)) t = l.end;
+    return t;
+  };
+  const out: MealSlot[] = [];
+  const first = lessons.length ? Math.min(...lessons.map((l) => l.start)) : null;
+  out.push({ meal: 'breakfast', at: first != null ? Math.max(at(6, 30), first - 45 * MIN) : at(9) });
+  const lunch = free(at(12, 30));
+  out.push({ meal: 'lunch', at: lunch });
+  let dinner = free(at(19));
+  let pre = false;
+  if (gym) {
+    const p = gym.start - 60 * MIN;
+    if (!clash(p) && p >= lunch + 90 * MIN) {
+      out.push({ meal: 'pre', at: p });
+      pre = true;
+    }
+    const post = gym.end + 15 * MIN;
+    if (post + 90 * MIN <= at(21)) {
+      out.push({ meal: 'post', at: post });
+      dinner = Math.max(dinner, post + 90 * MIN);
+    } else dinner = free(post);
+  }
+  const snack = free(Math.round((lunch + dinner) / 2 / (5 * MIN)) * 5 * MIN);
+  if (!pre && snack >= lunch + 120 * MIN && snack <= dinner - 90 * MIN && !(gym && snack < gym.end && snack + MEAL_MIN * MIN > gym.start)) out.push({ meal: 'snacks', at: snack });
+  out.push({ meal: 'dinner', at: dinner });
+  return out.sort((a, b) => a.at - b.at);
+}
+
+export type Macros = { kcal: number; protein: number; carbs: number; fat: number };
+const MACROS = ['kcal', 'protein', 'carbs', 'fat'] as const;
+
+/**
+ * Grams of each food (values per 100 g) so the meal comes as close as it can to `t`: least squares on relative error
+ * (kcal counts double), by coordinate descent, each portion 0–`maxG` g, rounded to 5 g; under 10 g is left out (0).
+ */
+export function portions(foods: Macros[], t: Macros, maxG = 500): number[] {
+  const w = MACROS.map((k) => (k === 'kcal' ? 2 : 1) / Math.max(1, t[k]) ** 2);
+  const g = foods.map(() => 100);
+  for (let it = 0; it < 200; it++)
+    foods.forEach((f, i) => {
+      let num = 0;
+      let den = 0;
+      MACROS.forEach((k, m) => {
+        const a = f[k] / 100;
+        const rest = foods.reduce((s, o, j) => (j === i ? s : s + (o[k] / 100) * g[j]), 0);
+        num += w[m] * a * (t[k] - rest);
+        den += w[m] * a * a;
+      });
+      g[i] = den ? Math.min(maxG, Math.max(0, num / den)) : 0;
+    });
+  return g.map((x) => (x < 10 ? 0 : Math.round(x / 5) * 5));
+}

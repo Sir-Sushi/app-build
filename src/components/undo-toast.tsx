@@ -5,7 +5,7 @@ import { Glass } from '@/components/glass';
 import { undo, useUndo } from '@/lib/undo';
 import { font, keys, keyText, paper, radius, space } from '@/lib/theme';
 
-/** "Deleted … · Undo", floating above the tab bar for a few seconds after a delete. */
+/** "Deleted … · Undo" (or Hidden, Added to Tasks), floating above the tab bar for a few seconds after a delete. */
 export function UndoToast() {
   const { toast } = useUndo();
   const insets = useSafeAreaInsets();
@@ -24,13 +24,13 @@ export function UndoToast() {
       >
         <View style={{ flex: 1 }}>
           <Text numberOfLines={1} style={{ fontFamily: font.medium, fontSize: 15, color: paper.ink }}>
-            Deleted “{toast.label}”
+            {toast.plain ? toast.label : `${toast.verb} “${toast.label}”`}
           </Text>
         </View>
         <Pressable
           onPress={undo}
           accessibilityRole="button"
-          accessibilityLabel={`Undo delete of ${toast.label}`}
+          accessibilityLabel={toast.plain ? `Undo: ${toast.label}` : `Undo: ${toast.verb.toLowerCase()} ${toast.label}`}
           hitSlop={4}
           style={({ pressed }) => ({ ...keys.orange, borderRadius: 18, paddingHorizontal: space.l, minHeight: 40, justifyContent: 'center', transform: [{ translateY: pressed ? 2 : 0 }] })}
         >

@@ -167,6 +167,13 @@ export function homeworkTask(hw: UntisHomework, subject: string | undefined, tod
   };
 }
 
+/** When homework is handed in: the start of the lesson markSchoolWork put it on, else 08:00 on its due date. */
+export function handInTime(hw: UntisHomework, lessons: SchoolLesson[]) {
+  const text = [hw.text.trim(), hw.remark?.trim()].filter(Boolean).join('\n'); // as markSchoolWork stores it
+  const l = lessons.find((x) => untisDate(x.start) === hw.dueDate && x.homework.includes(text));
+  return l ? l.start : untisTime(hw.dueDate, 800);
+}
+
 const norm = (x = '') => x.trim().toLowerCase();
 
 /**
