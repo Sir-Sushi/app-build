@@ -5,6 +5,7 @@ import { listVisibleEvents } from '@/calendar';
 import { DatePickerStrip } from '@/components/date-picker-strip';
 import { createAt, DayView } from '@/components/day-view';
 import { HeaderButton } from '@/components/header-button';
+import { useTabHere } from '@/components/jarvis-screen-key';
 import { PaperTitle } from '@/components/section-head';
 import { addDays, monthGrid, sameDay, startOfDay, ymd } from '@/lib/dates';
 import { taskDaysBetween } from '@/tasks';
@@ -15,6 +16,8 @@ export default function CalendarScreen() {
   const [month, setMonth] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [version, setVersion] = useState(0);
+
+  useTabHere('calendar', { date: ymd(day) });
 
   // Opening the tab starts on the week strip and the day; pull the strip down (or tap its handle) for the month.
   useFocusEffect(useCallback(() => setMonth(false), []));

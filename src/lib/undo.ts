@@ -53,10 +53,11 @@ export async function deleteWithUndo(key: string, label: string, commit: () => P
   set({ hidden: new Set(state.hidden).add(key), toast: { label, verb } });
 }
 
-/** A change that already happened (the scheduler's moves), shown with Undo for a few seconds; Undo runs `revert`. */
-export async function changedWithUndo(message: string, revert: () => Promise<unknown>) {
+/** A change that already happened (the scheduler's moves), shown with Undo for a few seconds; Undo runs `revert`, otherwise
+ * `after` runs once the time is up (work that would show a toast of its own and end this Undo early). */
+export async function changedWithUndo(message: string, revert: () => Promise<unknown>, after?: () => void) {
   await flush();
-  pending = { key: '', label: message, commit: async () => {}, revert, timer: setTimeout(flush, DELAY_MS) };
+  pending = { key: '', label: message, commit: async () => after?.(), revert, timer: setTimeout(flush, DELAY_MS) };
   set({ toast: { label: message, verb: '', plain: true } });
 }
 

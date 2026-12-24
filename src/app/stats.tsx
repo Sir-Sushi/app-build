@@ -4,6 +4,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Pressable, Text, View } from 'react-native';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { MuscleBars, MuscleMap } from '@/components/muscle-map';
 import { PaperTitle, SectionHead } from '@/components/section-head';
 import { muscleLoadBetween, recentWorkouts, workoutDaysBetween, workoutStarts } from '@/gym';
@@ -59,7 +60,7 @@ export default function Stats() {
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
-      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: JARVIS_ROOM }}>
         <PaperTitle title="Statistics" left="Muscles trained, darker = more sets" />
 
         <View style={{ flexDirection: 'row', gap: space.s, paddingHorizontal: space.l, paddingTop: space.l }}>

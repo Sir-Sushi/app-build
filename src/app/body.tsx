@@ -4,6 +4,7 @@ import { Stack } from 'expo-router/stack';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { ChartScrollView } from '@/components/chart-touch';
 import { LineChart } from '@/components/line-chart';
 import { PaperTitle, SectionHead } from '@/components/section-head';
@@ -54,7 +55,7 @@ export default function Body() {
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
-      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: JARVIS_ROOM }}>
         <PaperTitle
           title="Body"
           left={latest.weight ? `${fmtKg(latest.weight.value)} kg, ${fmtShortDay(fromYmd(latest.weight.date))}` : 'Nothing logged yet'}

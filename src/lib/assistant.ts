@@ -1,0 +1,322 @@
+// Jarvis, the pure part (no React Native), so scripts/selfcheck.ts can test it: which actions exist and whether their arguments are
+// valid, what fits in the context, commands understood without the AI, and when a briefing is due. Rules: docs/research/08-assistant.md.
+
+// ---------- what may be sent ----------
+
+/** Kinds of data a question can carry to the AI. The user's choice is in src/assistant/store.ts. */
+export const SHARES = ['plan', 'school', 'food', 'gym', 'body', 'mail'] as const;
+export type Share = (typeof SHARES)[number];
+
+// ---------- context budget ----------
+
+/** Lines about one subject. Lines come most important first; a lower `rank` section is served first. */
+export type ContextSection = { share: Share; title: string; rank: number; lines: string[] };
+
+/** Rough and on the safe side: German and names run at about 3 characters a token. */
+export const tokensOf = (s: string) => Math.ceil(s.length / 3);
+
+/**
+ * Fits the allowed sections into `budget` tokens. Every section first gets its opening line, then sections fill up by rank; what
+ * doesn't fit is counted ("… 4 more"), so the model knows the list is cut. Order in the text stays as given.
+ */
+export function fitContext(sections: ContextSection[], allowed: readonly Share[], budget: number) {
+  const open = sections.filter((s) => allowed.includes(s.share) && s.lines.length);
+  const NOTE = 8; // tokens kept for a section's "… n more"
+  const taken = new Map<ContextSection, number>();
+  let left = budget;
+  const byRank = [...open].sort((a, b) => a.rank - b.rank);
+  for (const s of byRank) {
+    const cost = tokensOf(`## ${s.title}\n${s.lines[0]}\n`) + NOTE;
+    if (cost > left) continue;
+    taken.set(s, 1);
+    left -= cost;
+  }
+  for (const s of byRank) {
+    let n = taken.get(s);
+    if (!n) continue;
+    while (n < s.lines.length) {
+      const cost = tokensOf(`${s.lines[n]}\n`);
+      if (cost > left) break;
+      left -= cost;
+      n++;
+    }
+    taken.set(s, n);
+  }
+  return open
+    .filter((s) => taken.has(s))
+    .map((s) => {
+      const n = taken.get(s)!;
+      const more = s.lines.length - n;
+      return [`## ${s.title}`, ...s.lines.slice(0, n), ...(more ? [`… ${more} more`] : [])].join('\n');
+    })
+    .join('\n');
+}
+
+// ---------- actions ----------
+
+export const MEAL_IDS = ['breakfast', 'pre', 'lunch', 'snacks', 'post', 'dinner'] as const;
+
+/** Things the AI may name by a short ref ("t3") instead of a database id: a ref that isn't in the list was made up. */
+export type Refs = {
+  tasks: Record<string, number>;
+  foods: Record<string, number>;
+  routines: Record<string, number>;
+  events: Record<string, string>; // calendar events and gym slots that may be moved
+  meals: readonly string[]; // today's planned meals with food, by meal id
+};
+export const NO_REFS: Refs = { tasks: {}, foods: {}, routines: {}, events: {}, meals: [] };
+
+export type Action =
+  | { tool: 'add_task'; title: string; due: string | null; time: string | null; minutes: number }
+  | { tool: 'complete_task'; id: number }
+  | { tool: 'move_task'; id: number; due: string; time: string | null }
+  | { tool: 'delete_task'; id: number }
+  | { tool: 'move_event'; eventId: string; date: string; time: string }
+  | { tool: 'log_water'; ml: number }
+  | { tool: 'log_food'; foodId: number; grams: number; meal: string }
+  | { tool: 'quick_food'; name: string; kcal: number; protein: number; carbs: number; fat: number; meal: string }
+  | { tool: 'confirm_meal'; meal: string }
+  | { tool: 'log_weight'; kg: number }
+  | { tool: 'start_workout'; routineId: number | null };
+export type ToolName = Action['tool'];
+
+/** What the AI is told about each tool. Arguments are flat, because one schema covers them all. */
+export const TOOL_GUIDE: Record<ToolName, string> = {
+  add_task: 'title; optional date, time, minutes',
+  complete_task: 'ref (task)',
+  move_task: 'ref (task), date; optional time (moves its block)',
+  delete_task: 'ref (task)',
+  move_event: 'ref (e = calendar event or gym slot), date, time (its new start; the length stays)',
+  log_water: 'amount in ml (adds to today)',
+  log_food: 'ref (food), amount in g, meal',
+  quick_food: 'title, kcal, protein, carbs, fat, meal (your estimate, for a food without a ref)',
+  confirm_meal: 'meal (a planned meal eaten as planned)',
+  log_weight: 'amount in kg',
+  start_workout: 'optional ref (routine)',
+};
+export const TOOL_NAMES = Object.keys(TOOL_GUIDE) as ToolName[];
+
+/** Actions that remove something: the confirmation says so and is never taken as given. */
+export const isDestructive = (a: Action) => a.tool === 'delete_task';
+
+/** The AI's raw action, before any check. */
+export type RawAction = Partial<Record<'tool' | 'ref' | 'title' | 'date' | 'time' | 'meal', unknown> & Record<'amount' | 'minutes' | 'kcal' | 'protein' | 'carbs' | 'fat', unknown>>;
+export type Checked = { ok: true; action: Action } | { ok: false; error: string };
+
+const isYmd = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, m, d] = v.split('-').map(Number);
+  const x = new Date(y, m - 1, d);
+  return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d; // 2026-02-30 isn't a day
+};
+const isHm = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const inRange = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
+const absent = (v: unknown) => v == null || v === '';
+
+const plusYear = (ymd: string) => `${Number(ymd.slice(0, 4)) + 1}${ymd.slice(4)}`;
+
+/** Checks one action from the AI. Every value is checked here, whatever the schema promised; `today` is YYYY-MM-DD. */
+export function checkAction(raw: RawAction, refs: Refs, today: string): Checked {
+  const no = (error: string): Checked => ({ ok: false, error });
+  const yes = (action: Action): Checked => ({ ok: true, action });
+  const pick = <T,>(from: Record<string, T>): T | null => (typeof raw.ref === 'string' && Object.hasOwn(from, raw.ref) ? from[raw.ref] : null);
+  const dayOk = (v: unknown): v is string => isYmd(v) && v >= today && v <= plusYear(today);
+  const mealOk = (MEAL_IDS as readonly unknown[]).includes(raw.meal);
+  const meal = raw.meal as string;
+
+  switch (raw.tool) {
+    case 'add_task': {
+      const title = text(raw.title, 120);
+      if (!title) return no('The task has no name.');
+      if (!absent(raw.date) && !dayOk(raw.date)) return no('That date doesn’t work for a task.');
+      if (!absent(raw.time) && !isHm(raw.time)) return no('That time doesn’t work for a task.');
+      if (!absent(raw.minutes) && !inRange(raw.minutes, 5, 600)) return no('A task lasts from 5 minutes to 10 hours.');
+      const time = absent(raw.time) ? null : (raw.time as string);
+      const due = absent(raw.date) ? (time ? today : null) : (raw.date as string); // a time without a day means today
+      return yes({ tool: 'add_task', title, due, time, minutes: absent(raw.minutes) ? 30 : Math.round(raw.minutes as number) });
+    }
+    case 'complete_task':
+    case 'delete_task': {
+      const id = pick(refs.tasks);
+      return id == null ? no('I couldn’t find that task.') : yes({ tool: raw.tool, id });
+    }
+    case 'move_task': {
+      const id = pick(refs.tasks);
+      if (id == null) return no('I couldn’t find that task.');
+      if (!dayOk(raw.date)) return no('That date doesn’t work for a task.');
+      if (!absent(raw.time) && !isHm(raw.time)) return no('That time doesn’t work for a task.');
+      return yes({ tool: 'move_task', id, due: raw.date, time: absent(raw.time) ? null : (raw.time as string) });
+    }
+    case 'move_event': {
+      const eventId = pick(refs.events);
+      if (eventId == null) return no('I can’t move that one. Repeating events and other people’s calendars stay as they are.');
+      return dayOk(raw.date) && isHm(raw.time) ? yes({ tool: 'move_event', eventId, date: raw.date, time: raw.time }) : no('I need a day and a time to move it to.');
+    }
+    case 'log_water':
+      return inRange(raw.amount, 10, 3000) ? yes({ tool: 'log_water', ml: Math.round(raw.amount) }) : no('Water goes from 10 ml to 3 litres at a time.');
+    case 'log_food': {
+      const foodId = pick(refs.foods);
+      if (foodId == null) return no('I couldn’t find that food.');
+      if (!mealOk) return no('Which meal was it?');
+      return inRange(raw.amount, 1, 3000) ? yes({ tool: 'log_food', foodId, grams: Math.round(raw.amount), meal }) : no('That portion doesn’t look right.');
+    }
+    case 'quick_food': {
+      const name = text(raw.title, 80);
+      if (!name) return no('The food has no name.');
+      if (!mealOk) return no('Which meal was it?');
+      if (!inRange(raw.kcal, 1, 5000) || !inRange(raw.protein, 0, 400) || !inRange(raw.carbs, 0, 800) || !inRange(raw.fat, 0, 400)) return no('Those calories don’t look right.');
+      return yes({ tool: 'quick_food', name, kcal: raw.kcal, protein: raw.protein, carbs: raw.carbs, fat: raw.fat, meal });
+    }
+    case 'confirm_meal':
+      return mealOk && refs.meals.includes(meal) ? yes({ tool: 'confirm_meal', meal }) : no('There’s no planned food for that meal today.');
+    case 'log_weight':
+      return inRange(raw.amount, 30, 300) ? yes({ tool: 'log_weight', kg: Math.round(raw.amount * 10) / 10 }) : no('That body weight doesn’t look right.');
+    case 'start_workout': {
+      if (absent(raw.ref)) return yes({ tool: 'start_workout', routineId: null });
+      const routineId = pick(refs.routines);
+      return routineId == null ? no('I couldn’t find that routine.') : yes({ tool: 'start_workout', routineId });
+    }
+    default:
+      return no('I can’t do that yet.');
+  }
+}
+
+// ---------- the AI's answer ----------
+
+export const MAX_ACTIONS = 5;
+/** One more look at the phone's own data, for what the snapshot leaves out. */
+export type Lookup = { kind: 'exercise'; name: string } | { kind: 'food_days' };
+export type RawReply = { say?: unknown; actions?: unknown; lookup?: unknown; lookup_name?: unknown };
+
+export const REPLY_SCHEMA = {
+  type: 'object',
+  required: ['say'],
+  properties: {
+    say: { type: 'string', description: 'What Jarvis says out loud' },
+    actions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['tool'],
+        properties: {
+          tool: { type: 'string', enum: TOOL_NAMES },
+          ref: { type: 'string' },
+          title: { type: 'string' },
+          date: { type: 'string', description: 'YYYY-MM-DD' },
+          time: { type: 'string', description: 'HH:MM, 24 h' },
+          meal: { type: 'string', enum: [...MEAL_IDS] },
+          amount: { type: 'number' },
+          minutes: { type: 'number' },
+          kcal: { type: 'number' },
+          protein: { type: 'number' },
+          carbs: { type: 'number' },
+          fat: { type: 'number' },
+        },
+      },
+    },
+    lookup: { type: 'string', enum: ['none', 'exercise', 'food_days'] },
+    lookup_name: { type: 'string' },
+  },
+};
+
+/** The AI's reply with every action checked. `problems` are said to the user; a bad action never hides behind a good one. */
+export function readReply(raw: RawReply, refs: Refs, today: string) {
+  const say = typeof raw.say === 'string' ? raw.say.trim() : '';
+  const list = Array.isArray(raw.actions) ? raw.actions : [];
+  const actions: Action[] = [];
+  const problems: string[] = [];
+  for (const a of list.slice(0, MAX_ACTIONS)) {
+    const c = checkAction(a && typeof a === 'object' ? (a as RawAction) : {}, refs, today);
+    if (c.ok) actions.push(c.action);
+    else if (!problems.includes(c.error)) problems.push(c.error);
+  }
+  if (list.length > MAX_ACTIONS) problems.push(`I can do ${MAX_ACTIONS} things at a time.`);
+  // a delete waits behind its own Undo, so it can't share a confirmation with other changes
+  if (actions.length > 1 && actions.some(isDestructive)) {
+    actions.splice(0);
+    problems.push('I delete one task at a time, with nothing else alongside.');
+  }
+  const name = text(raw.lookup_name, 60);
+  const lookup: Lookup | null = raw.lookup === 'food_days' ? { kind: 'food_days' } : raw.lookup === 'exercise' && name ? { kind: 'exercise', name } : null;
+  return { say, actions, problems, lookup };
+}
+
+// ---------- commands without the AI ----------
+
+/** A command understood on the phone: works offline and costs no request. */
+export type LocalIntent = { tool: 'log_water'; ml: number } | { tool: 'log_weight'; kg: number } | { tool: 'start_workout' } | { tool: 'add_task'; title: string } | { tool: 'mail' } | { tool: 'sent' };
+
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, half: 0.5,
+  ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, halber: 0.5, halben: 0.5, halbe: 0.5, halbes: 0.5,
+};
+const num = (s: string | undefined) => (s == null ? null : (NUMBER_WORDS[s] ?? (/^\d+([.,]\d+)?$/.test(s) ? Number(s.replace(',', '.')) : null)));
+const GLASS_ML = 250; // one glass in the Food tab
+const N = String.raw`(\d+(?:[.,]\d+)?|[a-zäöü]+)`;
+
+/** English and German. Only whole, plain commands match; anything more goes to the AI, so a question never logs something. */
+export function parseLocal(input: string): LocalIntent | null {
+  const spoken = input.trim().replace(/\s+/g, ' ').replace(/[.!]+$/, '');
+  const s = spoken.toLowerCase().replace(/^(?:hey |ok )?jarvis[, ]+/, '').replace(/^(?:please|bitte) /, '').replace(/ (?:please|bitte)$/, '');
+  if (/^(?:what do you know about me|what did you (?:send|share)(?: to google)?|was weißt du über mich|was hast du (?:an google )?gesendet)\??$/.test(s)) return { tool: 'sent' };
+  if (s.includes('?')) return null;
+
+  let m = s.match(new RegExp(`^(?:log |add |drank |i drank |trage |ich habe )?${N}(?: an?)? ?(glass|glasses|glas|gläser|litres?|liters?|l|ml|millilitres?|milliliters?|milliliter)(?: of)? (?:water|wasser)(?: ein| getrunken| eintragen)?$`));
+  if (m) {
+    const n = num(m[1]);
+    const ml = n == null ? 0 : Math.round(n * (m[2].startsWith('gl') ? GLASS_ML : m[2].startsWith('m') ? 1 : 1000));
+    return ml >= 10 && ml <= 3000 ? { tool: 'log_water', ml } : null;
+  }
+  m = s.match(/^(?:log |set )?(?:my |mein )?(?:body ?weight|weight|gewicht|i weigh|ich wiege)(?: is| ist|:)? (\d{2,3}(?:[.,]\d)?)(?: ?(?:kg|kilos?|kilograms?|kilogramm))?$/);
+  if (m) {
+    const kg = num(m[1])!;
+    return kg >= 30 && kg <= 300 ? { tool: 'log_weight', kg } : null;
+  }
+  if (/^(?:start|begin|starte|beginne) (?:my |a |the |mein |das |ein )?(?:workout|training|gym)$/.test(s)) return { tool: 'start_workout' };
+  if (/^(?:any|do i have any|show me my|habe ich) (?:new |important |neue |wichtige )*(?:e-?mails?|mails?)$/.test(s)) return { tool: 'mail' };
+  // the title keeps its own capitals, so it is cut from what was said
+  m = spoken.match(/^(?:(?:hey |ok )?jarvis[, ]+)?(?:add (?:a )?task|new task|remind me to|neue aufgabe|aufgabe|erinnere mich an)[: ]+(.{2,120})$/i);
+  if (m && !DATE_WORDS.test(m[1])) return { tool: 'add_task', title: m[1].trim() };
+  return null;
+}
+/** A date in the sentence needs the AI: dropping it would file the task under the wrong day. */
+const DATE_WORDS =
+  /\b(today|tonight|tomorrow|next|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|tues|wednes|thurs|fri|satur|sun)day|at \d|\d{1,2}[:.]\d{2}|heute|morgen|übermorgen|nächste\w*|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch|um \d)\b/i;
+
+/** A spoken or typed answer to "Shall I?". Only a plain yes or no counts; anything else is a new question. */
+export function parseConfirm(input: string): 'yes' | 'no' | null {
+  const s = input.trim().toLowerCase().replace(/[.!,]/g, '').replace(/\s+/g, ' ');
+  if (/^(?:yes|yeah|yep|yes please|ok|okay|sure|do it|go ahead|confirm|ja|ja bitte|jo|klar|mach das|mach es|passt)$/.test(s)) return 'yes';
+  if (/^(?:no|nope|no thanks|not now|cancel|don['’]t|stop|nein|nein danke|nicht jetzt|abbrechen|lass es)$/.test(s)) return 'no';
+  return null;
+}
+
+// ---------- voice ----------
+
+export type Lang = 'en' | 'de';
+export type VoiceInfo = { identifier: string; name: string; quality: string; language: string };
+
+/** The voices for a language, the most natural first: Premium, then Enhanced, then the built-in ones; British/German ones lead. */
+export function rankVoices(voices: VoiceInfo[], lang: Lang): VoiceInfo[] {
+  const home = lang === 'en' ? 'en-GB' : 'de-DE';
+  const score = (v: VoiceInfo) => (/premium/i.test(v.identifier) ? 4 : v.quality === 'Enhanced' ? 2 : 0) + (v.language === home ? 1 : 0);
+  return voices
+    .filter((v) => v.language.toLowerCase().startsWith(lang) && !/eloquence|speech\.synthesis\.voice\./i.test(v.identifier)) // the novelty and robot voices
+    .sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
+}
+
+// ---------- briefings ----------
+
+export type BriefingKind = 'morning' | 'evening';
+export type BriefingTimes = { morning: string; evening: string }; // HH:MM
+export const BRIEFING_TIMES: BriefingTimes = { morning: '06:45', evening: '20:30' };
+const MORNING_ENDS = 12 * 60; // a morning rundown at 3 pm is old news
+const minutesOf = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+
+/** The briefing to show when the app opens, or null. `seen` holds the last date (YYYY-MM-DD) each kind was made. */
+export function briefingDue(minutesNow: number, today: string, seen: Partial<Record<BriefingKind, string>>, times: BriefingTimes = BRIEFING_TIMES): BriefingKind | null {
+  if (minutesNow >= minutesOf(times.evening)) return seen.evening === today ? null : 'evening';
+  if (minutesNow >= minutesOf(times.morning) && minutesNow < MORNING_ENDS) return seen.morning === today ? null : 'morning';
+  return null;
+}

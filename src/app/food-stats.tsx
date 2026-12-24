@@ -4,6 +4,7 @@ import { Stack } from 'expo-router/stack';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { ChartScrollView } from '@/components/chart-touch';
 import { BarChart } from '@/components/bar-chart';
 import { PaperTitle, SectionHead } from '@/components/section-head';
@@ -94,7 +95,7 @@ export default function FoodStats() {
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
-      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: JARVIS_ROOM }}>
         <PaperTitle title="Nutrition" left="What you ate, day by day and meal by meal" />
 
         <View

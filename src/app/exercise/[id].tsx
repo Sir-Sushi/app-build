@@ -3,6 +3,7 @@ import { Stack } from 'expo-router/stack';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { Image, Text, View } from 'react-native';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { PaperTitle, SectionHead } from '@/components/section-head';
 import { exerciseHistory, getExercise, IMAGE_BASE, parseList, type Exercise, type Session } from '@/gym';
 import { fmtShortDay } from '@/lib/dates';
@@ -65,7 +66,7 @@ export default function ExerciseDetail() {
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
-      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: JARVIS_ROOM }}>
         <PaperTitle title={ex.name} left={muscles.join(', ') || 'custom'} rightMeta={ex.equipment ?? undefined} />
 
         <SectionHead title="Records" meta={`${sessions.length} sessions`} />

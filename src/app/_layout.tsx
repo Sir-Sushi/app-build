@@ -8,9 +8,12 @@ import { useEffect, useState } from 'react';
 import { AppState, Appearance } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ensurePlannerCalendar, requestCalendarAccess } from '@/calendar';
+import { prepareBriefing } from '@/assistant/briefing';
 import { migrate } from '@/db';
 import { font, paper } from '@/lib/theme';
 import { requestNotificationAccess } from '@/notifications';
+import { JarvisBriefings } from '@/components/jarvis-briefings';
+import { withJarvisKey } from '@/components/jarvis-screen-key';
 import { UndoToast } from '@/components/undo-toast';
 import { syncGmail } from '@/gmail';
 import { runScheduler } from '@/scheduler';
@@ -42,7 +45,9 @@ function UntisAutoSync() {
       Promise.allSettled([
         syncUntis(db), // the outcome is saved and shown on the WebUntis screen
         syncGmail(db), // only mail new since last time; outcome shown on Today and the Gmail screen
-      ]).then(() => runScheduler(db));
+      ])
+        .then(() => runScheduler(db))
+        .then(() => prepareBriefing(db)); // last, so it knows today's changes
     };
     run();
     let prev = AppState.currentState;
@@ -55,6 +60,9 @@ function UntisAutoSync() {
   }, [db]);
   return null;
 }
+
+/** A link straight to Jarvis (aioplanner://jarvis, a notification) opens it over the tabs, also from a closed app. */
+export const unstable_settings = { anchor: '(tabs)' };
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({ InterTight_500Medium, InterTight_600SemiBold, InterTight_700Bold, SpaceGrotesk_500Medium, SpaceGrotesk_700Bold, Doto_900Black: require('../../assets/fonts/doto-black-aio.ttf') }); // Doto with a boxier 0 (scripts/patch_doto.py)
@@ -76,7 +84,7 @@ export default function RootLayout() {
       <ThemeProvider value={theme}>
         <SQLiteProvider databaseName="planner.db" onInit={migrate}>
           <StatusBar style="dark" />
-          <Stack screenOptions={{ contentStyle: { backgroundColor: paper.body } }}>
+          <Stack screenOptions={{ contentStyle: { backgroundColor: paper.body } }} screenLayout={withJarvisKey}>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="task" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="workout" options={{ presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
@@ -101,10 +109,17 @@ export default function RootLayout() {
             <Stack.Screen name="calendars" options={{ presentation: 'modal', title: 'Calendars', ...modalHeader }} />
             <Stack.Screen name="webuntis" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="gmail" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen
+              name="jarvis"
+              options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.62, 1], sheetCornerRadius: 36, contentStyle: { backgroundColor: paper.displayFace } }}
+            />
+            <Stack.Screen name="jarvis-settings" options={{ presentation: 'modal', title: 'Jarvis', ...modalHeader }} />
+            <Stack.Screen name="jarvis-history" options={{ presentation: 'modal', title: 'Conversation', ...modalHeader }} />
             <Stack.Screen name="school-week" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
           </Stack>
           <UndoToast />
           <UntisAutoSync />
+          <JarvisBriefings />
         </SQLiteProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

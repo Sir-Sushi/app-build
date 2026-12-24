@@ -8,6 +8,7 @@ import { DatePickerStrip } from '@/components/date-picker-strip';
 import { FoodDisplay } from '@/components/food-display';
 import { FoodRow } from '@/components/food-row';
 import { HeaderButton } from '@/components/header-button';
+import { useTabHere } from '@/components/jarvis-screen-key';
 import { KeyRow } from '@/components/key-row';
 import { Led } from '@/components/led';
 import { MealKeys } from '@/components/meal-keys';
@@ -40,6 +41,7 @@ export default function Food() {
   const [meal, setMeal] = useState<string>(currentMeal); // the meal the keys and the list below act on
   const { hidden } = useUndo();
   const date = ymd(day);
+  useTabHere('food', { date, meal });
 
   const reload = useCallback(async () => {
     const [l, t, p, ml, goal, sl, pm] = await Promise.all([dayLogs(db, date), getTargets(db), getProfile(db), waterOn(db, date), getWaterGoal(db), mealSlots(db, date), plannedMeals(db, date)]);

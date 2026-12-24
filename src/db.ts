@@ -238,6 +238,20 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => Promise<void>))[] = [
   );
   CREATE INDEX supplement_logs_date ON supplement_logs(date);
   `,
+  // v14: Jarvis. What was said, kept on the phone: questions, answers and briefings. `sent` is the exact text that went to the AI
+  // with a question (NULL = nothing left the phone), so "what do you know about me?" can show it.
+  `
+  CREATE TABLE assistant_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,                 -- ISO
+    role TEXT NOT NULL CHECK (role IN ('user', 'jarvis')),
+    kind TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'morning', 'evening')),
+    text TEXT NOT NULL,
+    sent TEXT,
+    local INTEGER NOT NULL DEFAULT 0  -- 1 = answered on the phone; never sent along later either
+  );
+  CREATE INDEX assistant_messages_at ON assistant_messages(at);
+  `,
 ];
 
 export async function getSetting<T>(db: SQLiteDatabase, key: string, fallback: T): Promise<T> {

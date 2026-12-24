@@ -102,6 +102,15 @@ export const isMissedWorkout = (ev: CalEvent, dayEvents: CalEvent[], now: Date) 
   new Date(ev.endDate) < now &&
   !dayEvents.some((o) => o.notes?.includes(WORKOUT_TAG) && new Date(o.startDate).toDateString() === new Date(ev.startDate).toDateString());
 
+/** One event by its id, or null if it's gone. */
+export const getEvent = (id: string) => Calendar.ExpoCalendarEvent.get(id).catch(() => null);
+
+/** Jarvis may move a single event of a writable calendar: one that repeats needs iOS's "this one or all" question. */
+export const canMoveEvent = (e: CalEvent, editable: boolean) => editable && !e.allDay && !e.recurrenceRule && !e.notes?.includes(WORKOUT_TAG);
+
+/** Puts an event back exactly: its times and its notes (moveEvent takes the scheduler's tag out of them). */
+export const restoreEvent = (event: CalEvent, start: string, end: string, notes: string) => event.update({ startDate: start, endDate: end, notes });
+
 /** Deletes an event by id (e.g. a deleted workout's calendar entry). Missing events are ignored. */
 export async function deleteEventById(id: string) {
   try {

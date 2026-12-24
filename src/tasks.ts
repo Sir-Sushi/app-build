@@ -83,7 +83,8 @@ export async function moveTask(db: SQLiteDatabase, id: number, start: Date | nul
   await rescheduleReminder(db, id);
 }
 
-export async function setDone(db: SQLiteDatabase, task: Task, done: boolean) {
+/** Ticks or unticks a task. Returns the id of the next copy when completing a repeating task made one. */
+export async function setDone(db: SQLiteDatabase, task: Task, done: boolean): Promise<number | null> {
   await db.runAsync('UPDATE tasks SET done=?, done_at=? WHERE id=?', done ? 1 : 0, done ? new Date().toISOString() : null, task.id);
   await rescheduleReminder(db, task.id);
   // Completing a repeating task creates the next one (once: the old one stops repeating).
@@ -97,8 +98,18 @@ export async function setDone(db: SQLiteDatabase, task: Task, done: boolean) {
       start = d.toISOString();
     }
     await db.runAsync("UPDATE tasks SET repeat='none' WHERE id=?", task.id);
-    await saveTask(db, { ...task, due, start });
+    return saveTask(db, { ...task, due, start });
   }
+  return null;
+}
+
+/** Puts a task back exactly as it was (undo of a move or a tick), including who placed it. */
+export async function restoreTask(db: SQLiteDatabase, t: Task) {
+  await db.runAsync(
+    'UPDATE tasks SET title=?, notes=?, due=?, start=?, duration_min=?, repeat=?, remind_min=?, done=?, done_at=?, auto=? WHERE id=?',
+    t.title, t.notes, t.due, t.start, t.duration_min, t.repeat, t.remind_min, t.done, t.done_at, t.auto, t.id,
+  );
+  await rescheduleReminder(db, t.id);
 }
 
 export async function deleteTask(db: SQLiteDatabase, task: Task) {

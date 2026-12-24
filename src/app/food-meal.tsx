@@ -3,6 +3,7 @@ import { Stack } from 'expo-router/stack';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { ChartScrollView } from '@/components/chart-touch';
 import { BarChart } from '@/components/bar-chart';
 import { DisplayShell } from '@/components/display-panel';
@@ -91,7 +92,7 @@ export default function FoodMeal() {
           headerRight: () => <HeaderButton label="Done" filled onPress={() => router.back()} />,
         }}
       />
-      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingTop: space.l, paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingTop: space.l, paddingBottom: JARVIS_ROOM }}>
         <DisplayShell
           label={`${meal.label}, ${fmtShortDay(day)}. ${Math.round(total.kcal)} kilocalories, ${share} percent of the day. Protein ${fmtG(total.protein)} grams, carbs ${fmtG(total.carbs)} grams, fat ${fmtG(total.fat)} grams.`}
         >

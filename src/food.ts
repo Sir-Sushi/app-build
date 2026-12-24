@@ -143,6 +143,8 @@ export async function updateLog(db: SQLiteDatabase, log: FoodLog, grams: number 
     grams ?? log.grams, meal, ...nVals(n), eaten ? 0 : log.planned, eaten ? null : log.time, log.id,
   );
 }
+/** Puts a planned entry back as it was before it was confirmed (undo). */
+export const restorePlanned = (db: SQLiteDatabase, l: FoodLog) => db.runAsync('UPDATE food_logs SET planned=1, time=?, auto=? WHERE id=?', l.time, l.auto, l.id);
 export const deleteLog = (db: SQLiteDatabase, id: number) => db.runAsync('DELETE FROM food_logs WHERE id=?', id);
 
 /** Copies a meal's entries (eaten or planned) from one day to another; they land as eaten unless `planned`. */

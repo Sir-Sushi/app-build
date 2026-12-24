@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { Glass } from '@/components/glass';
 import { LessonCell } from '@/components/lesson-cell';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { PaperTitle } from '@/components/section-head';
 import { addDays, fmtAgo, fmtShortDay, sameDay, startOfWeek, ymd } from '@/lib/dates';
 import { type LessonKind } from '@/lib/lesson-look';
@@ -74,7 +75,7 @@ export default function SchoolWeek() {
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       style={{ flex: 1, backgroundColor: paper.body }}
-      contentContainerStyle={{ paddingBottom: space.xxl }}
+      contentContainerStyle={{ paddingBottom: JARVIS_ROOM }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
     >
       <PaperTitle title="School" left={synced ?? undefined} rightMeta={`${fmtShortDay(shown[0])} – ${fmtShortDay(shown[shown.length - 1])}`} />

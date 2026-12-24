@@ -1,8 +1,8 @@
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Stack } from 'expo-router/stack';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, TextInput } from 'react-native';
 import { PickerRow, Row, Section, SwitchRow } from '@/components/form';
 import { HeaderButton } from '@/components/header-button';
@@ -42,10 +42,14 @@ export default function TaskEditor() {
   const [remind, setRemind] = useState(prefStart ? 10 : -1);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  // Again on every return to the form: Jarvis may have moved the task meanwhile. Unchanged, your edits stay.
+  const loaded = useRef('');
+  useFocusEffect(useCallback(() => {
     if (!id) return;
     getTask(db, id).then((t) => {
       if (!t) return router.back();
+      if (loaded.current === JSON.stringify(t)) return;
+      loaded.current = JSON.stringify(t);
       setTask(t);
       setTitle(t.title);
       setNotes(t.notes ?? '');
@@ -57,7 +61,7 @@ export default function TaskEditor() {
       setRepeat(t.repeat);
       setRemind(t.remind_min ?? -1);
     });
-  }, [db, id]);
+  }, [db, id]));
 
   const save = async () => {
     if (!title.trim()) return Alert.alert('Add a title first');

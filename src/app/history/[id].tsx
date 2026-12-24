@@ -4,6 +4,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { deleteEventById } from '@/calendar';
+import { JARVIS_ROOM } from '@/components/jarvis-key';
 import { PaperTitle, SectionHead } from '@/components/section-head';
 import { previousText, setLabel } from '@/components/set-row';
 import { SwipeRow } from '@/components/swipe-row';
@@ -66,7 +67,7 @@ export default function WorkoutDetail() {
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
-      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: 80 }}>
+      <ChartScrollView style={{ backgroundColor: paper.body }} contentContainerStyle={{ paddingBottom: JARVIS_ROOM }}>
         <PaperTitle title={workout.name} left={fmtDay(new Date(workout.start))} rightMeta={`${fmtTime(new Date(workout.start))}–${workout.end ? fmtTime(new Date(workout.end)) : ''}`} />
         <View style={{ height: space.l }} />
         <WorkoutStats durationSec={stats.durationSec} volume={stats.volume} sets={stats.sets} exercises={stats.exercises} />

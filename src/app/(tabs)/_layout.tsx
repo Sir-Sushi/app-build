@@ -3,6 +3,7 @@ import { NativeTabs } from 'expo-router/native-tabs';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, AppState } from 'react-native';
+import { TabsJarvisKey } from '@/components/jarvis-screen-key';
 import { WorkoutDock, type DockedWorkout } from '@/components/workout-dock';
 import { activeWorkout, discardWorkout, getWorkout } from '@/gym';
 import { nextSet } from '@/lib/next-set';
@@ -45,32 +46,35 @@ export default function TabLayout() {
     ]);
 
   return (
-    <NativeTabs tintColor={paper.ink} iconColor={paper.mute}>
-      {docked ? (
-        <NativeTabs.BottomAccessory>
-          <WorkoutDock workout={docked} onDiscard={discard} />
-        </NativeTabs.BottomAccessory>
-      ) : null}
-      <NativeTabs.Trigger name="gym">
-        <NativeTabs.Trigger.Icon sf="dumbbell" md="fitness_center" />
-        <NativeTabs.Trigger.Label>Gym</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="food">
-        <NativeTabs.Trigger.Icon sf={{ default: 'fork.knife.circle', selected: 'fork.knife.circle.fill' }} md="restaurant" />
-        <NativeTabs.Trigger.Label>Food</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="(today)">
-        <NativeTabs.Trigger.Icon sf={{ default: 'sun.max', selected: 'sun.max.fill' }} md="today" />
-        <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="calendar">
-        <NativeTabs.Trigger.Icon sf="calendar" md="calendar_month" />
-        <NativeTabs.Trigger.Label>Calendar</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="tasks">
-        <NativeTabs.Trigger.Icon sf={{ default: 'checklist', selected: 'checklist.checked' }} md="checklist" />
-        <NativeTabs.Trigger.Label>Tasks</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-    </NativeTabs>
+    <>
+      <NativeTabs tintColor={paper.ink} iconColor={paper.mute}>
+        {docked ? (
+          <NativeTabs.BottomAccessory>
+            <WorkoutDock workout={docked} onDiscard={discard} />
+          </NativeTabs.BottomAccessory>
+        ) : null}
+        <NativeTabs.Trigger name="gym">
+          <NativeTabs.Trigger.Icon sf="dumbbell" md="fitness_center" />
+          <NativeTabs.Trigger.Label>Gym</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="food">
+          <NativeTabs.Trigger.Icon sf={{ default: 'fork.knife.circle', selected: 'fork.knife.circle.fill' }} md="restaurant" />
+          <NativeTabs.Trigger.Label>Food</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="(today)">
+          <NativeTabs.Trigger.Icon sf={{ default: 'sun.max', selected: 'sun.max.fill' }} md="today" />
+          <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="calendar">
+          <NativeTabs.Trigger.Icon sf="calendar" md="calendar_month" />
+          <NativeTabs.Trigger.Label>Calendar</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="tasks">
+          <NativeTabs.Trigger.Icon sf={{ default: 'checklist', selected: 'checklist.checked' }} md="checklist" />
+          <NativeTabs.Trigger.Label>Tasks</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>
+      </NativeTabs>
+      <TabsJarvisKey docked={!!docked} />
+    </>
   );
 }

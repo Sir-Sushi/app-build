@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { ExerciseThumb } from '@/components/exercise-thumb';
 import { HeaderButton } from '@/components/header-button';
+import { JARVIS_ROOM, JarvisKey } from '@/components/jarvis-key';
 import { MuscleMap } from '@/components/muscle-map';
 import { Glass } from '@/components/glass';
 import { Led } from '@/components/led';
@@ -52,6 +53,8 @@ import { colors, font, keys, keyText, orange, paper, radius, space, type } from 
 import { endWorkoutActivity, onWorkoutActivityTap, showWorkoutActivity, type WorkoutActivityProps } from '@/workout-activity';
 
 type Data = { workout: Workout; exercises: WExercise[] };
+
+const REST_DOCK = 156; // the rest timer's height above the safe area
 
 /** The live workout. Survives closing the app: everything is saved as you go. */
 export default function LiveWorkout() {
@@ -361,7 +364,7 @@ ${fmtKg(rest)} kg can't be made with standard plates`
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + (restLeft ? 200 : 80) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + (restLeft ? REST_DOCK + JARVIS_ROOM - 40 : JARVIS_ROOM) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
         {/* totals: duration, volume, sets, and the muscles worked so far */}
         <View
           accessible
@@ -545,6 +548,9 @@ ${fmtKg(rest)} kg can't be made with standard plates`
           </View>
         </Animated.View>
       ) : null}
+
+      {/* left: the ticks that log a set are at the right edge. Above the rest timer while it runs. */}
+      <JarvisKey here={{ screen: 'live workout' }} side="left" bottom={restLeft ? REST_DOCK + space.m : space.l} />
 
       {/* live PR banner */}
       {pr ? (
