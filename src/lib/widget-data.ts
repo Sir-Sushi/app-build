@@ -21,6 +21,7 @@ export type WidgetInput = {
   now: number;
   days: [WidgetDay, WidgetDay]; // today and tomorrow
   end: number; // midnight after tomorrow: nothing is known from here on
+  open: number; // to-dos still open today
   waterGoal: number;
   targets: { kcal: number; protein: number } | null;
   running: { name: string; start: number } | null;
@@ -37,11 +38,13 @@ export type WidgetProps = {
   date: string; // "25 Dec"
   next: WidgetNext[]; // the item on now or next comes first
   tomorrow?: { title: string; time: string }; // when today has nothing left
+  open: number;
   dots: string; // one letter per half hour, 07–23, see dotCodes
   water: number;
   waterGoal: number;
   kcal?: number; // left today; below 0 = over
   protein?: number;
+  proteinGoal?: number;
   kcalGoal?: number;
   running?: { name: string; start: number };
   gym: 'resume' | 'start' | 'open';
@@ -120,11 +123,12 @@ function propsAt(input: WidgetInput, d: WidgetDay, now: number): WidgetProps {
     date: `${date.getDate()} ${MONTHS[date.getMonth()]}`,
     next: left.slice(0, 5).map(({ kind, title, sub, start, end, url }) => ({ kind, title, ...(sub ? { sub } : null), time: hm(start), until: hm(end), at: start, on: start <= now, url })),
     ...(!head && first ? { tomorrow: { title: first.title, time: hm(first.start) } } : null),
+    open: input.open,
     dots: dotCodes(d.items, now),
     water: d.water,
     waterGoal: input.waterGoal,
     ...(input.targets
-      ? { kcal: Math.round(input.targets.kcal - d.eaten.kcal), protein: Math.round(input.targets.protein - d.eaten.protein), kcalGoal: Math.round(input.targets.kcal) }
+      ? { kcal: Math.round(input.targets.kcal - d.eaten.kcal), protein: Math.round(input.targets.protein - d.eaten.protein), kcalGoal: Math.round(input.targets.kcal), proteinGoal: Math.round(input.targets.protein) }
       : null),
     ...(run ? { running: run } : null),
     gym: run ? 'resume' : d.gym ? 'start' : 'open',

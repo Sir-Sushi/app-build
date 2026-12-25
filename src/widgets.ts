@@ -75,11 +75,12 @@ async function loadDay(db: SQLiteDatabase, start: Date): Promise<WidgetDay> {
 async function loadInput(db: SQLiteDatabase): Promise<WidgetInput> {
   const now = new Date();
   const today = startOfDay(now);
-  const [a, b, waterGoal, targets, running] = await Promise.all([loadDay(db, today), loadDay(db, addDays(today, 1)), getWaterGoal(db), getTargets(db), activeWorkout(db)]);
+  const [a, b, tasks, waterGoal, targets, running] = await Promise.all([loadDay(db, today), loadDay(db, addDays(today, 1)), tasksForDay(db, ymd(today), true), getWaterGoal(db), getTargets(db), activeWorkout(db)]);
   return {
     now: now.getTime(),
     days: [a, b],
     end: addDays(today, 2).getTime(),
+    open: tasks.filter((t) => !t.done && !(t.start && t.due === ymd(today))).length, // as Today's LEDs count them
     waterGoal,
     targets,
     running: running ? { name: running.name, start: new Date(running.start).getTime() } : null,

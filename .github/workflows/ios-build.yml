@@ -68,9 +68,10 @@ jobs:
           APP=$(ls -d Payload/*.app | head -1)
           for EXT in "$APP"/PlugIns/*.appex; do
             [ -e "$EXT" ] || continue
-            # the widgets' dot-matrix clock: the extension can't see the app's own fonts
-            cp assets/fonts/doto-black-aio.ttf "$EXT/"
-            plutil -replace UIAppFonts -json '["doto-black-aio.ttf"]' "$EXT/Info.plist"
+            # the widgets' fonts: the extension can't see the app's own
+            cp assets/fonts/doto-black-aio.ttf node_modules/@expo-google-fonts/space-grotesk/500Medium/SpaceGrotesk_500Medium.ttf \
+              node_modules/@expo-google-fonts/inter-tight/{500Medium/InterTight_500Medium,600SemiBold/InterTight_600SemiBold}.ttf "$EXT/"
+            plutil -replace UIAppFonts -json '["doto-black-aio.ttf","SpaceGrotesk_500Medium.ttf","InterTight_500Medium.ttf","InterTight_600SemiBold.ttf"]' "$EXT/Info.plist"
             ENT=$(find ios -name "$(basename "$EXT" .appex).entitlements" | head -1)
             codesign --force --sign - ${ENT:+--entitlements "$ENT"} "$EXT"
           done

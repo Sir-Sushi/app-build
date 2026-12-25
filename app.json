@@ -60,9 +60,9 @@
             {
               "name": "PlannerWidget",
               "displayName": "Planner",
-              "description": "What's next, with the time.",
+              "description": "The time, what's next, and keys for food, water and gym.",
               "ios": {
-                "supportedFamilies": ["accessoryRectangular", "accessoryInline"],
+                "supportedFamilies": ["systemSmall", "systemMedium", "systemLarge", "accessoryRectangular", "accessoryInline"],
                 "initialLayout": "./src/planner-widgets.tsx"
               }
             },

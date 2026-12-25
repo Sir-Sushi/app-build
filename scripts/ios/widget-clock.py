@@ -1,8 +1,9 @@
 """Build step: let a widget show the time by itself.
 
 Expo's <Text date> is drawn once per timeline entry, and iOS allows far too few entries for a clock. From iOS 18 SwiftUI keeps a text
-with a time source current without redrawing the widget. This adds two styles to Text for it: dateStyle "hour" and "minute", always
-two digits and 24 h, as separate texts so the colon between them can be orange. Before iOS 18 they show the time of the last redraw.
+with a time source current without redrawing the widget. This adds three styles to Text for it: dateStyle "hour" and "minute", always
+two digits and 24 h, as separate texts so the colon between them can be orange; and "until", how long until `date` ("in 20 minutes").
+Before iOS 18 they show the time of the last redraw.
 Run from the project root after npm ci.
 """
 p = 'node_modules/@expo/ui/ios/TextView.swift'
@@ -15,8 +16,8 @@ def put(old, new):
     s = s.replace(old, new)
 
 
-put('case timer, relative, offset, date, time\n', 'case timer, relative, offset, date, time\n  case hour, minute // AIO: a clock that runs by itself\n')
-put('    case .time: return .time\n', '    case .time, .hour, .minute: return .time\n')
+put('case timer, relative, offset, date, time\n', 'case timer, relative, offset, date, time\n  case hour, minute, until // AIO: a clock that runs by itself\n')
+put('    case .time: return .time\n', '    case .time, .hour, .minute, .until: return .time\n')
 put('''    } else if let date = props.date {
 ''', '''    } else if let style = props.dateStyle, style == .hour || style == .minute {
       // AIO
@@ -30,6 +31,9 @@ put('''    } else if let date = props.date {
       } else {
         text = Text((props.date ?? Date()).formatted(digits))
       }
+    } else if #available(iOS 18.0, tvOS 18.0, macOS 15.0, *), props.dateStyle == .until, let date = props.date {
+      // the app is in English, whatever the phone's language
+      text = Text(.currentDate, format: SystemFormatStyle.DateReference(to: date, allowedFields: [.hour, .minute], maxFieldCount: 1, thresholdField: .day).locale(Locale(identifier: "en_GB")))
     } else if let date = props.date {
 ''')
 open(p, 'w').write(s)
