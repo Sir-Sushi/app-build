@@ -8,7 +8,8 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.aioplanner.app"
+      "bundleIdentifier": "com.aioplanner.app",
+      "infoPlist": { "INAlternativeAppNames": [{ "INAlternativeAppName": "Jarvis" }] }
     },
     "android": {
       "adaptiveIcon": {
@@ -61,11 +62,13 @@
         {
           "iosUrlScheme": "com.googleusercontent.apps.439463955407-23k83pfmmcd34l28rg8cc8tmh0lt6v1l"
         }
-      ]
+      ],
+      "expo-app-intents"
     ],
     "scheme": "aioplanner",
     "experiments": {
-      "typedRoutes": true
+      "typedRoutes": true,
+      "inlineModules": { "watchedDirectories": ["app-intents"] }
     }
   }
 }

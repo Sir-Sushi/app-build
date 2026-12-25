@@ -13,6 +13,7 @@ import { migrate } from '@/db';
 import { font, paper } from '@/lib/theme';
 import { requestNotificationAccess } from '@/notifications';
 import { JarvisBriefings } from '@/components/jarvis-briefings';
+import { JarvisWake } from '@/components/jarvis-wake';
 import { withJarvisKey } from '@/components/jarvis-screen-key';
 import { UndoToast } from '@/components/undo-toast';
 import { syncGmail } from '@/gmail';
@@ -120,6 +121,7 @@ export default function RootLayout() {
           <UndoToast />
           <UntisAutoSync />
           <JarvisBriefings />
+          <JarvisWake />
         </SQLiteProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

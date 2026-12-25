@@ -36,6 +36,12 @@ export async function allowMic(): Promise<boolean> {
   return (await Audio.AudioManager.requestRecordingPermissions()) === 'Granted';
 }
 
+/** The sound settings for waiting for Jarvis' name: other apps' music plays on, and vibrations stay on while the microphone is open. */
+export const liveSound = Audio && (async () => {
+  Audio?.AudioManager.setSystemOptions({ ios: { category: 'playAndRecord', mode: 'default', options: ['mixWithOthers', 'defaultToSpeaker', 'allowBluetoothA2DP'], allowHaptics: true, notifyOthersOnDeactivation: true } });
+  await Audio?.AudioManager.setAudioSessionActivity(true);
+});
+
 export async function openLiveAudio(on: Handlers): Promise<LiveAudio> {
   if (!Audio) throw new Error('This build has no live sound.');
   const { AudioContext, AudioManager, AudioRecorder } = Audio;

@@ -7,7 +7,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { getBriefingSettings, setBriefingSettings, type BriefingSettings } from '@/assistant/briefing';
 import { canTalkLive } from '@/assistant/live-audio';
 import { getShares, lastSent, setShares } from '@/assistant/store';
-import { getVoice, hush, setVoice, speak, voicesFor, type VoiceSettings } from '@/assistant/voice';
+import { canListen, getVoice, hush, setVoice, speak, voicesFor, type VoiceSettings } from '@/assistant/voice';
 import { PickerRow, Row, Section, SwitchRow } from '@/components/form';
 import { HeaderButton } from '@/components/header-button';
 import { SHARES, type BriefingKind, type Lang, type Share, type VoiceInfo } from '@/lib/assistant';
@@ -70,6 +70,7 @@ export default function JarvisSettings() {
           <>
             <View style={{ gap: space.s }}>
               <Section title="Voice">
+                {canListen ? <SwitchRow label="Say “Jarvis” to start" value={voice.wake} onChange={(wake) => changeVoice({ wake })} /> : null}
                 <SwitchRow label="Read answers out loud" value={voice.aloud} onChange={(aloud) => changeVoice({ aloud })} />
                 {canTalkLive && voice.aloud ? (
                   <>
@@ -91,7 +92,7 @@ export default function JarvisSettings() {
                   ) : null,
                 )}
               </Section>
-              <Text style={{ ...type.small, paddingHorizontal: space.l }}>{live ? 'In a live conversation you talk freely and can interrupt. The microphone closes after 45 seconds of silence. Without a connection, or when Google’s free quota is used up, the backup voice takes over. ' : ''}Typed questions are always answered silently. For a more natural {live ? 'backup ' : ''}voice, download one under Settings → Accessibility → Spoken Content → Voices.</Text>
+              <Text style={{ ...type.small, paddingHorizontal: space.l }}>{voice.wake && canListen ? 'His name works while the app is open. The phone listens for it by itself, so the orange microphone dot stays on and the battery drains a little faster; nothing it hears is kept or sent unless you say the name. ' : ''}{live ? 'In a live conversation you talk freely and can interrupt. The microphone closes after 45 seconds of silence. Without a connection, or when Google’s free quota is used up, the backup voice takes over. ' : ''}Typed questions are always answered silently. For a more natural {live ? 'backup ' : ''}voice, download one under Settings → Accessibility → Spoken Content → Voices.</Text>
             </View>
 
             <View style={{ gap: space.s }}>
