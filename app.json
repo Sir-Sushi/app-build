@@ -53,7 +53,40 @@
       ],
       "expo-router",
       "expo-font",
-      "expo-widgets",
+      [
+        "expo-widgets",
+        {
+          "widgets": [
+            {
+              "name": "PlannerWidget",
+              "displayName": "Planner",
+              "description": "What's next, with the time.",
+              "ios": {
+                "supportedFamilies": ["accessoryRectangular", "accessoryInline"],
+                "initialLayout": "./src/planner-widgets.tsx"
+              }
+            },
+            {
+              "name": "WaterWidget",
+              "displayName": "Water",
+              "description": "Water today against your goal.",
+              "ios": {
+                "supportedFamilies": ["accessoryCircular"],
+                "initialLayout": "./src/planner-widgets.tsx"
+              }
+            },
+            {
+              "name": "KcalWidget",
+              "displayName": "Calories left",
+              "description": "Calories left today.",
+              "ios": {
+                "supportedFamilies": ["accessoryCircular"],
+                "initialLayout": "./src/planner-widgets.tsx"
+              }
+            }
+          ]
+        }
+      ],
       "expo-asset",
       "expo-secure-store",
       [

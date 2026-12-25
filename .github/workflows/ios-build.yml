@@ -45,6 +45,12 @@ jobs:
       - name: Apply Live Activity taps natively
         run: python3 scripts/ios/live-activity-tap.py
 
+      # Widgets: the water key logs with the app closed, and the clock runs by itself. After the Live Activity step.
+      - name: Give the widgets a water key and a live clock
+        run: |
+          python3 scripts/ios/widget-water-tap.py
+          python3 scripts/ios/widget-clock.py
+
       - name: Generate native iOS project
         run: npx expo prebuild --platform ios --clean
 
@@ -62,6 +68,9 @@ jobs:
           APP=$(ls -d Payload/*.app | head -1)
           for EXT in "$APP"/PlugIns/*.appex; do
             [ -e "$EXT" ] || continue
+            # the widgets' dot-matrix clock: the extension can't see the app's own fonts
+            cp assets/fonts/doto-black-aio.ttf "$EXT/"
+            plutil -replace UIAppFonts -json '["doto-black-aio.ttf"]' "$EXT/Info.plist"
             ENT=$(find ios -name "$(basename "$EXT" .appex).entitlements" | head -1)
             codesign --force --sign - ${ENT:+--entitlements "$ENT"} "$EXT"
           done
