@@ -9,3 +9,16 @@ func views(_ d: Date) -> some View {
     Text(.currentDate, format: SystemFormatStyle.DateOffset(to: d, allowedFields: [.hour, .minute], maxFieldCount: 2, sign: .never))
   }
 }
+enum Style { case hour, minute }
+func clock(_ style: Style, _ date: Date?) -> Text {
+  let digits = Date.VerbatimFormatStyle(
+    format: style == .hour ? "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))" : "\(minute: .twoDigits)",
+    timeZone: .autoupdatingCurrent,
+    calendar: Calendar(identifier: .gregorian)
+  )
+  if #available(iOS 18.0, tvOS 18.0, macOS 15.0, *) {
+    return Text(.currentDate, format: digits.attributedStyle)
+  } else {
+    return Text((date ?? Date()).formatted(digits))
+  }
+}
