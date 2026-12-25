@@ -13,7 +13,7 @@ jobs:
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); [ -n "$XC" ] && sudo xcode-select -s "$XC"
           mkdir -p /tmp/shots && cd swift-check && xcodegen
           xcrun simctl list runtimes; ID=$(xcrun simctl list devices available | grep -E "iPhone 1[67]" | tail -1 | grep -oE "[0-9A-F-]{36}")
-          xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b
+          xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b; xcrun simctl ui $ID content_size extra-large
           xcodebuild test -project Probe.xcodeproj -scheme Probe -destination "id=$ID" -derivedDataPath dd 2>&1 | tail -400
       - if: always()
         run: for f in /tmp/shots/*.b64; do echo "SHOT $(basename $f .b64) $(cat $f)"; done

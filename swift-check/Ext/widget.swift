@@ -32,7 +32,7 @@ func style(_ hour: Bool) -> Date.VerbatimFormatStyle {
 @available(iOS 18.0, *)
 struct V: View {
   let e: E
-  let s: CGFloat = 34
+  let s: CGFloat = 44
   func row(_ n: String, _ h: some View, _ m: some View) -> some View {
     HStack(spacing: 0) { Text(n).font(.caption).frame(width: 20); h; Text(":").frame(width: s * 0.6, height: s); m }
   }
@@ -40,19 +40,16 @@ struct V: View {
     let w = s * 1.2
     let h = Text(.currentDate, format: style(true).attributedStyle)
     let m = Text(.currentDate, format: style(false).attributedStyle)
-    HStack(alignment: .top) {
-      VStack(alignment: .leading, spacing: 5) {
-        row("A", h.lineLimit(1).frame(width: w, height: s), m.lineLimit(1).frame(width: w, height: s))
-        row("B", h.lineLimit(1).fixedSize().frame(width: w, height: s, alignment: .leading), m.lineLimit(1).fixedSize().frame(width: w, height: s, alignment: .leading))
-        row("C", h.lineLimit(1).frame(width: s * 1.7, height: s, alignment: .leading).frame(width: w, alignment: .leading), m.lineLimit(1).frame(width: s * 1.7, height: s, alignment: .leading).frame(width: w, alignment: .leading))
-        row("D", Text(.currentDate, format: style(true)).lineLimit(1).frame(width: w, height: s), Text(.currentDate, format: style(false)).lineLimit(1).frame(width: w, height: s))
-        row("E", h.lineLimit(1).frame(width: s * 4, height: s, alignment: .leading).frame(width: w, alignment: .leading), m.lineLimit(1).frame(width: s * 4, height: s, alignment: .leading).frame(width: w, alignment: .leading))
-        row("F", h.lineLimit(1).border(.red), m.lineLimit(1).border(.red))
-        Text(.currentDate, format: SystemFormatStyle.DateReference(to: Date().addingTimeInterval(1300), allowedFields: [.hour, .minute], maxFieldCount: 1, thresholdField: .day).locale(Locale(identifier: "en_GB"))).font(.caption)
-      }
+    let fixed = Font.custom("DotoAIO-Black", fixedSize: s)
+    VStack(alignment: .leading, spacing: 8) {
+      row("A", h.lineLimit(1).frame(width: w, height: s), m.lineLimit(1).frame(width: w, height: s))
+      row("G", h.lineLimit(1).frame(width: w + 2, height: s, alignment: .leading).frame(width: w, alignment: .leading), m.lineLimit(1).frame(width: w + 2, height: s, alignment: .leading).frame(width: w, alignment: .leading)).font(fixed)
+      Text("Body text").font(.custom("Helvetica", size: 18)).background(.blue)
+      Text("Body text").font(.custom("Helvetica", fixedSize: 18)).background(.blue)
       Toggle(isOn: false, intent: Tap()) { EmptyView() }.toggleStyle(Swap(n: e.n))
     }
     .font(.custom("DotoAIO-Black", size: s)).foregroundStyle(.white)
+    .dynamicTypeSize(...DynamicTypeSize.large)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .containerBackground(.black, for: .widget)
   }
