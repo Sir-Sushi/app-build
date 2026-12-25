@@ -1,8 +1,10 @@
-// Jarvis' ears and voice. Speech is recognised on the phone only (requiresOnDeviceRecognition): no sound ever leaves it, so when a
-// language isn't available here we say so instead of falling back to Apple's servers. Answers are read by the iPhone's own voices.
+// Jarvis' simple voice: the backup for the live conversation (live.ts), and the choice of whoever switches that off. Speech is recognised
+// on the phone only (requiresOnDeviceRecognition): no sound leaves it here, so when a language isn't available we say so instead of
+// falling back to Apple's servers. Answers are read by the iPhone's own voices.
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { getSetting, setSetting } from '@/db';
 import { rankVoices, type Lang, type VoiceInfo } from '@/lib/assistant';
+import type { LiveVoice } from '@/lib/live';
 
 // shortcut: guarded requires so the JS still runs on an older dev build without the two speech modules (typing works there); drop them after everyone has the new build.
 let Ears: typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule | null = null;
@@ -18,9 +20,10 @@ try {
 
 export const canListen = !!Ears;
 
-export type VoiceSettings = { lang: Lang; aloud: boolean; listenOnOpen: boolean; voice: Partial<Record<Lang, string>> };
+/** `live` = talk with Gemini's voice, which sends the sound to Google (the user's choice, 2026-12-25). */
+export type VoiceSettings = { lang: Lang; aloud: boolean; listenOnOpen: boolean; voice: Partial<Record<Lang, string>>; live: boolean; liveVoice: LiveVoice };
 const VOICE_KEY = 'jarvis_voice';
-const DEFAULTS: VoiceSettings = { lang: 'en', aloud: true, listenOnOpen: true, voice: {} };
+const DEFAULTS: VoiceSettings = { lang: 'en', aloud: true, listenOnOpen: true, voice: {}, live: true, liveVoice: 'Charon' };
 export const getVoice = async (db: SQLiteDatabase): Promise<VoiceSettings> => ({ ...DEFAULTS, ...(await getSetting<Partial<VoiceSettings>>(db, VOICE_KEY, {})) });
 export const setVoice = async (db: SQLiteDatabase, v: Partial<VoiceSettings>) => setSetting(db, VOICE_KEY, { ...(await getVoice(db)), ...v });
 

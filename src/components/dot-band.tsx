@@ -17,7 +17,7 @@ function lit(phase: Phase, i: number, t: number, level: number) {
   const arch = Math.sin((Math.PI * (i + 0.5)) / COLS);
   if (phase === 'listening') return arch * (0.12 + level * (0.35 + 0.65 * Math.abs(Math.sin(i * 0.9 + t * 5) * Math.cos(i * 0.37 - t * 3))));
   if (phase === 'speaking') return arch * (0.3 + 0.55 * Math.abs(Math.sin(i * 0.45 - t * 4)));
-  if (phase === 'thinking') return Math.max(0, 1 - Math.abs(i - ((t * 0.9) % 1.2) * COLS) / 3) * 0.5;
+  if (phase === 'thinking' || phase === 'connecting') return Math.max(0, 1 - Math.abs(i - ((t * 0.9) % 1.2) * COLS) / 3) * 0.5;
   return 0;
 }
 

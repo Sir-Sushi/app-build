@@ -8,11 +8,13 @@ import { AiError, type AiFailure } from '@/ai';
 import { ask } from '@/assistant/ask';
 import { readBriefing } from '@/assistant/briefing';
 import type { Here } from '@/assistant/context';
+import { startLive, type Live, type LiveState } from '@/assistant/live';
+import { allowMic, canTalkLive } from '@/assistant/live-audio';
 import { describe, runActions, type Preview } from '@/assistant/tools';
-import { canListen, getVoice, hush, listen, setVoice, speak, type ListenFailure, type Listening, type VoiceSettings } from '@/assistant/voice';
-import { isDestructive, parseConfirm, type Action, type BriefingKind, type Lang } from '@/lib/assistant';
+import { canListen, getVoice, hush, listen, micAllowed, setVoice, speak, type ListenFailure, type Listening, type VoiceSettings } from '@/assistant/voice';
+import { agrees, isDestructive, parseConfirm, type Action, type BriefingKind, type Lang } from '@/lib/assistant';
 
-export type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
+export type Phase = 'idle' | LiveState;
 export type Trouble = AiFailure | ListenFailure;
 /** What the user has to say yes to, with the words for each change. */
 export type Proposal = { actions: Action[]; previews: Preview[]; destructive: boolean };
@@ -28,6 +30,13 @@ const HEARD_NOTHING: Record<ListenFailure, string> = {
   silence: 'I didn’t hear anything. Tap the key and try again.',
   other: 'The microphone didn’t start. Another app may be using it. Try again, or type.',
 };
+const BACKUP: Partial<Record<AiFailure, string>> = {
+  limit: 'The free live quota is used up for now, so I’m using the simple voice.',
+  offline: 'No connection for a live conversation, so I’m using the simple voice.',
+  timeout: 'The live conversation didn’t start in time, so I’m using the simple voice.',
+};
+const LIMIT_MS = 30 * 60000; // a used-up quota isn't tried again on every tap
+let liveAgainAt = 0;
 const tick = () => Haptics.selectionAsync();
 
 /** One conversation in the sheet: listening, asking, speaking and confirming. */
@@ -38,6 +47,10 @@ export function useJarvis(here: Here | null) {
   const [voice, setVoiceState] = useState<VoiceSettings | null>(null);
   const level = useSharedValue(0); // the microphone's level, 0–1
   const ears = useRef<Listening | null>(null);
+  const live = useRef<Live | null>(null);
+  const [isLive, setIsLive] = useState(false); // the microphone stays open between the turns
+  const [note, setNote] = useState(''); // why it isn't a live conversation right now
+  const offer = useRef<Proposal | null>(null); // what the live conversation may confirm; the view can be a render behind
   const turn = useRef(0); // a stopped or newer turn is never shown
   const busy = useRef(false); // one confirmation runs once, however often the key is tapped
   const lastTry = useRef<() => void>(() => {});
@@ -53,6 +66,10 @@ export function useJarvis(here: Here | null) {
     turn.current++;
     ears.current?.cancel();
     ears.current = null;
+    live.current?.end();
+    live.current = null;
+    offer.current = null;
+    setIsLive(false);
     hush();
     setPhase('idle');
   }, []);
@@ -91,28 +108,44 @@ export function useJarvis(here: Here | null) {
     return turn.current;
   };
 
+  /** Writes the previews. What can't be done any more (a task finished meanwhile) is said instead of shown. */
+  const preview = async (list: Action[]) => {
+    const previews: Preview[] = [];
+    const actions: Action[] = [];
+    const gone: string[] = [];
+    for (const a of list) {
+      try {
+        previews.push(await describe(db, a));
+        actions.push(a);
+      } catch (e) {
+        gone.push(e instanceof Error ? e.message : String(e));
+      }
+    }
+    const proposal: Proposal | null = actions.length ? { actions, previews, destructive: actions.some(isDestructive) } : null;
+    return { proposal, gone };
+  };
+
+  /** A question in words. `aloud` = answered by voice, in the live conversation where there is one. */
   const send = async (text: string, aloud: boolean) => {
     const said = text.trim();
     if (!said) return;
+    if (aloud && live.current) return live.current.ask(said);
+    if (aloud && voice && wantsLive(voice) && (await micAllowed()) && !(await AccessibilityInfo.isScreenReaderEnabled())) {
+      await converse(voice, { first: { said }, simple: () => void sendSimple(said, true) });
+      return live.current?.ask(said);
+    }
+    return sendSimple(said, aloud);
+  };
+
+  const sendSimple = async (said: string, aloud: boolean) => {
     const id = begin();
-    lastTry.current = () => send(said, aloud);
+    lastTry.current = () => sendSimple(said, aloud);
     setView({ ...EMPTY, said });
     try {
       const reply = await ask(db, said, here);
       if (id !== turn.current) return;
-      const previews: Preview[] = [];
-      const actions: Action[] = [];
-      const gone: string[] = [];
-      for (const a of reply.actions) {
-        try {
-          previews.push(await describe(db, a));
-          actions.push(a);
-        } catch (e) {
-          gone.push(e instanceof Error ? e.message : String(e)); // e.g. the task was finished meanwhile
-        }
-      }
+      const { proposal, gone } = await preview(reply.actions);
       if (id !== turn.current) return;
-      const proposal = actions.length ? { actions, previews, destructive: actions.some(isDestructive) } : null;
       // with nothing left to do, an offer ("I'll move it, okay?") would be a question about nothing
       const words = !proposal && gone.length ? gone.join(' ') : [reply.say, ...gone].filter(Boolean).join(' ');
       await answer(id, { ...EMPTY, said, answer: words, proposal, show: reply.show }, aloud);
@@ -124,6 +157,10 @@ export function useJarvis(here: Here | null) {
   const confirm = async (aloud: boolean) => {
     const p = view.proposal;
     if (!p || busy.current) return;
+    if (live.current) {
+      const result = await confirmLive(p);
+      return live.current?.tell(`The user tapped the confirm key. ${result} Say so in a few words.`);
+    }
     busy.current = true;
     const id = begin();
     const leaves = p.actions.some((a) => a.tool === 'start_workout');
@@ -135,14 +172,118 @@ export function useJarvis(here: Here | null) {
       const german = (await getVoice(db)).lang === 'de';
       await answer(id, { ...EMPTY, said: view.said, answer: german ? 'Erledigt.' : 'Done.', done: p.previews }, aloud);
     } catch (e) {
-      lastTry.current = () => send(view.said, aloud); // ask again: the preview no longer fits
+      lastTry.current = () => sendSimple(view.said, aloud); // ask again: the preview no longer fits
       fail(id, view.said, e);
     } finally {
       busy.current = false;
     }
   };
 
+  /** The live conversation goes on after a change. Returns what the AI should know about it. */
+  const confirmLive = async (p: Proposal): Promise<string> => {
+    if (busy.current) return 'That is already being done.';
+    busy.current = true;
+    offer.current = null;
+    const id = turn.current;
+    const leaves = p.actions.some((a) => a.tool === 'start_workout');
+    try {
+      if (leaves) {
+        stop();
+        router.back(); // the workout opens over the screen below, not over this sheet
+      }
+      await runActions(db, p.actions);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (id === turn.current) setView((v) => ({ ...v, proposal: null, done: p.previews }));
+      return 'The changes are made. The codes in DATA are out of date now.';
+    } catch (e) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      if (id === turn.current) setView((v) => ({ ...v, proposal: null }));
+      return `It didn’t work and nothing was changed: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  /** Opens a live conversation. When it can't start, says why and does it the `simple` way. `opening` tells the AI how to begin, `first` is shown meanwhile. */
+  const converse = async (v: VoiceSettings, { opening, first = {}, simple = () => talkSimple(v.lang).auto() }: { opening?: string; first?: Partial<View>; simple?: () => void } = {}) => {
+    stop();
+    const id = turn.current;
+    lastTry.current = () => {
+      void converse(v, { opening, first, simple });
+    };
+    level.set(0);
+    setPhase('connecting');
+    setView({ ...EMPTY, ...first });
+    if (!(await allowMic())) {
+      if (id !== turn.current) return;
+      setPhase('idle');
+      setView({ ...EMPTY, ...first, answer: first.answer || HEARD_NOTHING.denied, trouble: 'denied' });
+      return;
+    }
+    if (id !== turn.current) return;
+    setIsLive(true);
+    let opened = false;
+    const current = () => id === turn.current;
+    live.current = startLive(
+      db,
+      { here, voice: v.liveVoice, words: HINTS, opening },
+      {
+        onState: (s) => {
+          if (!current()) return;
+          if (s !== 'connecting' && !opened) {
+            opened = true;
+            tick();
+          }
+          if (s !== 'listening') level.set(0);
+          setPhase(s);
+        },
+        onTurn: (said, answer) => current() && setView((old) => ({ ...old, said, answer: answer || (first.answer && !said ? first.answer : ''), trouble: null, done: said && !answer ? null : old.done })),
+        onLevel: (x) => level.set(x),
+        propose: async (list) => {
+          const { proposal, gone } = await preview(list);
+          if (!current()) return 'The conversation is over.';
+          if (!proposal) return `Nothing was shown. ${gone.join(' ')}`;
+          offer.current = proposal;
+          setView((old) => ({ ...old, proposal, done: null }));
+          return [`On the screen, waiting for the user: ${proposal.previews.map((x) => `${x.title} (${x.detail})`).join('; ')}.`, ...gone, 'Now say it and ask.'].join(' ');
+        },
+        confirm: async (heard) => {
+          const p = offer.current;
+          if (!p) return 'There is nothing on the screen to confirm.';
+          // removing something also needs the key, so a misheard word can't do it
+          if (p.destructive) return 'Nothing was deleted yet. Ask the user to tap the orange key; a delete needs that.';
+          if (!agrees(heard)) return 'The app didn’t hear a clear yes, so nothing was changed. Ask the user to say yes or tap the orange key.';
+          return confirmLive(p);
+        },
+        cancel: () => {
+          offer.current = null;
+          setView((old) => ({ ...old, proposal: null }));
+          return 'Taken off the screen. Nothing was changed.';
+        },
+        onEnd: (end) => {
+          if (!current()) return;
+          live.current = null;
+          offer.current = null;
+          setIsLive(false);
+          setPhase('idle');
+          if (end.why === 'quiet') return setView((old) => ({ ...old, proposal: null }));
+          const { kind } = end.error;
+          if (kind === 'limit') liveAgainAt = Date.now() + LIMIT_MS;
+          if (opened || kind === 'no-key' || kind === 'bad-key') return fail(id, '', end.error);
+          setNote(BACKUP[kind] ?? `${end.error.message} I’m using the simple voice.`);
+          simple();
+        },
+      },
+    );
+  };
+  const wantsLive = (v: VoiceSettings) => canTalkLive && v.live && v.aloud && Date.now() >= liveAgainAt;
+
   const decline = () => {
+    if (live.current) {
+      offer.current = null;
+      setView((v) => ({ ...v, proposal: null }));
+      return live.current.tell('The user tapped “Not now”. Nothing was changed. Say okay in a word or two.');
+    }
     stop();
     setView({ ...EMPTY, said: view.said, answer: 'Okay, I left it as it is.' });
   };
@@ -153,14 +294,21 @@ export function useJarvis(here: Here | null) {
     // removing something also needs the key, so a misheard word can't do it
     if (reply === 'yes' && !view.proposal?.destructive) return void confirm(true);
     if (reply === 'yes') return void answer(turn.current, { ...view, answer: 'To delete it, tap the orange key too.' }, true);
-    send(text, true);
+    sendSimple(text, true); // already heard by the simple voice, so it is answered by it
   };
 
-  /** Starts listening. Tap: call `auto()` on the result. Hold: call `stop()` when the finger lifts. */
-  const talk = (lang: Lang = voice?.lang ?? 'en') => {
+  /** Starts a live conversation, or listens once with the simple voice. Tap: call `auto()` on the result. Hold: call `stop()` when the finger lifts. */
+  const talk = (v: VoiceSettings | null = voice): Pick<Listening, 'auto' | 'stop'> => {
+    if (!v || !wantsLive(v)) return talkSimple(v?.lang);
+    setNote('');
+    void converse(v);
+    return { auto: () => {}, stop: () => {} }; // it stays open either way
+  };
+
+  const talkSimple = (lang: Lang = 'en') => {
     stop();
     lastTry.current = () => {
-      talk(lang).auto();
+      talkSimple(lang).auto();
     };
     const id = turn.current;
     const before = view;
@@ -194,13 +342,20 @@ export function useJarvis(here: Here | null) {
   };
 
   const brief = async (kind: BriefingKind) => {
+    setNote('');
     const id = begin();
     lastTry.current = () => brief(kind);
     const said = kind === 'morning' ? 'Morning briefing' : 'Evening briefing';
     setView({ ...EMPTY, said });
     try {
       const text = await readBriefing(db, kind);
-      if (id === turn.current) await answer(id, { ...EMPTY, said, answer: text }, true);
+      const [v, mic, screenReader] = await Promise.all([getVoice(db), micAllowed(), AccessibilityInfo.isScreenReaderEnabled()]);
+      if (id !== turn.current) return;
+      if (wantsLive(v) && mic && !screenReader) {
+        const opening = `The user opened the ${kind} briefing. Read it to them in your own natural way, leaving nothing out, then let them ask about it:\n${text}`;
+        return void converse(v, { opening, first: { said, answer: text }, simple: () => void answer(turn.current, { ...EMPTY, said, answer: text }, true) });
+      }
+      await answer(id, { ...EMPTY, said, answer: text }, true);
     } catch (e) {
       fail(id, said, e);
     }
@@ -212,7 +367,7 @@ export function useJarvis(here: Here | null) {
     await reloadVoice();
   };
 
-  return { phase, view, voice, level, canListen, reloadVoice, talk, stop, send, confirm, decline, brief, setLang, finish: () => ears.current?.stop(), retry: () => lastTry.current() };
+  return { phase, isLive, note, view, voice, level, canListen: canListen || canTalkLive, reloadVoice, talk, stop, interrupt: () => live.current?.interrupt(), send, confirm, decline, brief, setLang, finish: () => (live.current ? stop() : ears.current?.stop()), retry: () => lastTry.current() };
 }
 
 /** Names the recogniser should expect: subjects, muscles and words of this app that dictation gets wrong. */

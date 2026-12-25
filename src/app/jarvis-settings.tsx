@@ -5,12 +5,14 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { getBriefingSettings, setBriefingSettings, type BriefingSettings } from '@/assistant/briefing';
+import { canTalkLive } from '@/assistant/live-audio';
 import { getShares, lastSent, setShares } from '@/assistant/store';
 import { getVoice, hush, setVoice, speak, voicesFor, type VoiceSettings } from '@/assistant/voice';
 import { PickerRow, Row, Section, SwitchRow } from '@/components/form';
 import { HeaderButton } from '@/components/header-button';
 import { SHARES, type BriefingKind, type Lang, type Share, type VoiceInfo } from '@/lib/assistant';
 import { fmtTime } from '@/lib/dates';
+import { LIVE_VOICES, type LiveVoice } from '@/lib/live';
 import { paper, space, type } from '@/lib/theme';
 
 const SHARE_LABEL: Record<Share, string> = { plan: 'Calendar and tasks', school: 'School', food: 'Food and water', gym: 'Workouts', body: 'Body weight', mail: 'Important mail' };
@@ -53,6 +55,7 @@ export default function JarvisSettings() {
     setBrief(next);
     setBriefingSettings(db, next);
   };
+  const live = canTalkLive && !!voice?.live && voice.aloud;
   const share = (s: Share, on: boolean) => {
     const next = SHARES.filter((x) => (x === s ? on : shares.includes(x)));
     setSharesState(next);
@@ -68,12 +71,18 @@ export default function JarvisSettings() {
             <View style={{ gap: space.s }}>
               <Section title="Voice">
                 <SwitchRow label="Read answers out loud" value={voice.aloud} onChange={(aloud) => changeVoice({ aloud })} />
+                {canTalkLive && voice.aloud ? (
+                  <>
+                    <SwitchRow label="Live conversation" value={voice.live} onChange={(live) => changeVoice({ live })} />
+                    {voice.live ? <PickerRow label="Jarvis’ voice" value={voice.liveVoice} options={(Object.keys(LIVE_VOICES) as LiveVoice[]).map((x) => ({ value: x, label: `${x} (${LIVE_VOICES[x]})` }))} onChange={(liveVoice) => changeVoice({ liveVoice })} /> : null}
+                  </>
+                ) : null}
                 <SwitchRow label="Listen as soon as it opens" value={voice.listenOnOpen} onChange={(listenOnOpen) => changeVoice({ listenOnOpen })} last={!choices.en.length && !choices.de.length} />
                 {(['en', 'de'] as const).map((l) =>
                   choices[l].length ? (
                     <PickerRow
                       key={l}
-                      label={l === 'en' ? 'English voice' : 'German voice'}
+                      label={`${live ? 'Backup voice' : 'Voice'}, ${l === 'en' ? 'English' : 'German'}`}
                       value={voice.voice[l] ?? AUTO}
                       options={[{ value: AUTO, label: 'Best available' }, ...choices[l].map((v) => ({ value: v.identifier, label: `${v.name} (${v.language.slice(3)}${/premium/i.test(v.identifier) ? ', premium' : v.quality === 'Enhanced' ? ', enhanced' : ''})` }))]}
                       onChange={(id) => pickVoice(l, id)}
@@ -82,7 +91,7 @@ export default function JarvisSettings() {
                   ) : null,
                 )}
               </Section>
-              <Text style={{ ...type.small, paddingHorizontal: space.l }}>Typed questions are always answered silently. For a more natural voice, download one under Settings → Accessibility → Spoken Content → Voices.</Text>
+              <Text style={{ ...type.small, paddingHorizontal: space.l }}>{live ? 'In a live conversation you talk freely and can interrupt. The microphone closes after 45 seconds of silence. Without a connection, or when Google’s free quota is used up, the backup voice takes over. ' : ''}Typed questions are always answered silently. For a more natural {live ? 'backup ' : ''}voice, download one under Settings → Accessibility → Spoken Content → Voices.</Text>
             </View>
 
             <View style={{ gap: space.s }}>
@@ -105,7 +114,7 @@ export default function JarvisSettings() {
                   <SwitchRow key={s} label={SHARE_LABEL[s]} value={shares.includes(s)} onChange={(on) => share(s, on)} last={i === SHARES.length - 1} />
                 ))}
               </Section>
-              <Text style={{ ...type.small, paddingHorizontal: space.l }}>Sent with each question that needs the AI. Of a mail only the sender, the subject and a one-line reason. Your voice never leaves the phone.</Text>
+              <Text style={{ ...type.small, paddingHorizontal: space.l }}>Sent with each question that needs the AI. Of a mail only the sender, the subject and a one-line reason. {live ? 'In a live conversation the sound of your voice goes to Google too, as long as it is open. Switch it off above to keep your voice on the phone.' : 'Your voice stays on the phone.'}</Text>
             </View>
 
             <View style={{ gap: space.s }}>

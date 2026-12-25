@@ -292,6 +292,18 @@ export function parseConfirm(input: string): 'yes' | 'no' | null {
   return null;
 }
 
+const NOT_YES = /\?|\b(?:no|nope|not|don['’]?t|cancel|stop|wait|but|instead|change|nein|nicht|kein\w*|aber|warte|stopp|lieber|stattdessen|abbrechen)\b/i;
+const STARTS_YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|do that|please do|sounds good|perfect|confirm|ja|jo|jawohl|klar|genau|gerne?|passt|mach|bitte)(?![a-zäöüß])/i;
+
+/**
+ * Whether what the user said agrees to the changes on the screen. In a conversation people say more than "yes" ("yeah, sounds good"),
+ * but anything with a "but", a "not" or a question in it doesn't count, nor does a long sentence. The AI can't decide this.
+ */
+export function agrees(heard: string): boolean {
+  const s = heard.trim().replace(/\s+/g, ' ').replace(/^(?:(?:hey |ok )?jarvis|um|uh|äh|hm)[, ]+/i, '');
+  return parseConfirm(s) === 'yes' || (STARTS_YES.test(s) && !NOT_YES.test(s) && s.split(' ').length <= 8);
+}
+
 // ---------- voice ----------
 
 export type Lang = 'en' | 'de';

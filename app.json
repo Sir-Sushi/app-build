@@ -40,14 +40,14 @@
         "expo-camera",
         {
           "cameraPermission": "AIO Planner uses the camera to scan food barcodes.",
-          "microphonePermission": "Jarvis listens while you talk to it. Your voice is turned into text on this iPhone and never leaves it.",
+          "microphonePermission": "Jarvis listens while you talk to it. In a live conversation your voice is sent to Google; otherwise it stays on this iPhone.",
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Jarvis listens while you talk to it. Your voice is turned into text on this iPhone and never leaves it.",
+          "microphonePermission": "Jarvis listens while you talk to it. In a live conversation your voice is sent to Google; otherwise it stays on this iPhone.",
           "speechRecognitionPermission": "Jarvis turns what you say into text on this iPhone."
         }
       ],

@@ -63,7 +63,7 @@ export default function Jarvis() {
   const [typing, setTyping] = useState(!j.canListen);
   const [draft, setDraft] = useState('');
   const scroll = useRef<ScrollViewInstance>(null);
-  const pressed = useRef<{ at: number; ears: Listening } | null>(null);
+  const pressed = useRef<{ at: number; ears: Pick<Listening, 'auto' | 'stop'> } | null>(null);
   const lang = voice?.lang ?? 'en';
 
   const { reloadVoice } = j;
@@ -78,7 +78,7 @@ export default function Jarvis() {
     const kind = asked === 'morning' || asked === 'evening' ? asked : waiting;
     if (kind) return j.brief(kind);
     const [v, mic, screenReader] = await Promise.all([getVoice(db), micAllowed(), AccessibilityInfo.isScreenReaderEnabled()]);
-    if (v.listenOnOpen && mic && !screenReader) j.talk(v.lang).auto();
+    if (v.listenOnOpen && mic && !screenReader) j.talk(v).auto();
   });
   const { brief } = p;
   useEffect(() => {
@@ -101,6 +101,7 @@ export default function Jarvis() {
   const pressIn = () => {
     if (phase !== 'idle') {
       pressed.current = null;
+      if (j.isLive && phase === 'speaking') return j.interrupt(); // cut in; the microphone stays open
       return phase === 'listening' ? j.finish() : j.stop();
     }
     setTyping(false);
@@ -135,13 +136,16 @@ export default function Jarvis() {
           ? { label: 'Type instead', onPress: () => setTyping(true) }
           : { label: 'Try again', onPress: j.retry };
 
-  const proposal = phase === 'listening' || phase === 'thinking' ? null : view.proposal;
-  const changes = proposal?.previews ?? (phase === 'idle' || phase === 'speaking' ? view.done : null) ?? [];
-  const status = phase === 'listening' ? 'Listening' : phase === 'thinking' ? 'Thinking' : proposal ? 'Your OK' : phase === 'speaking' ? 'Speaking' : view.trouble ? (TROUBLE[view.trouble] ?? 'Didn’t work') : view.done ? 'Done' : 'Ready';
-  const blank = phase === 'idle' && !view.said && !view.answer;
+  // in a live conversation the changes stay up while the microphone waits for the yes
+  const proposal = !j.isLive && (phase === 'listening' || phase === 'thinking') ? null : view.proposal;
+  const changes = proposal?.previews ?? (j.isLive || phase === 'idle' || phase === 'speaking' ? view.done : null) ?? [];
+  const status = phase === 'connecting' ? 'Connecting' : proposal && phase !== 'thinking' ? 'Your OK' : phase === 'listening' ? 'Listening' : phase === 'thinking' ? 'Thinking' : phase === 'speaking' ? 'Speaking' : view.trouble ? (TROUBLE[view.trouble] ?? 'Didn’t work') : view.done ? 'Done' : 'Ready';
+  const blank = (phase === 'idle' || (j.isLive && phase === 'listening')) && !view.said && !view.answer;
 
+  // collapsable={false} keeps this a real native view. Without it React Native lifts the children out into the sheet itself, and
+  // react-native-screens stretches a ScrollView it finds there over the whole sheet, on top of the status row and the dots.
   return (
-    <View style={{ flex: 1, backgroundColor: paper.displayFace, paddingBottom: insets.bottom + space.s }} onAccessibilityEscape={() => router.back()}>
+    <View collapsable={false} style={{ flex: 1, backgroundColor: paper.displayFace, paddingBottom: insets.bottom + space.s }} onAccessibilityEscape={() => router.back()}>
       {/* the glass: light from above, as on every display */}
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 96, backgroundImage: 'linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 100%)' }} />
       <View style={{ alignSelf: 'center', width: 36, height: 5, borderRadius: 3, marginTop: space.s, backgroundColor: paper.displayMute }} />
@@ -195,10 +199,11 @@ export default function Jarvis() {
       ) : null}
 
       <ScrollView ref={scroll} indicatorStyle="white" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.l + space.xs, paddingBottom: space.l, gap: space.s }} keyboardShouldPersistTaps="handled">
+        {j.note && !typing ? <Text style={{ ...type.small, color: keyText.black.sub }}>{j.note}</Text> : null}
         {view.said ? (
-          <Text style={phase === 'listening' ? SAY : { ...type.body, color: keyText.black.sub }}>{view.said}</Text>
+          <Text style={phase === 'listening' && !view.answer ? SAY : { ...type.body, color: keyText.black.sub }}>{view.said}</Text>
         ) : null}
-        {view.answer && phase !== 'listening' ? (
+        {view.answer && (j.isLive || phase !== 'listening') ? (
           <Text selectable style={view.answer.length > 180 ? { ...SAY, fontSize: 18, lineHeight: 25 } : SAY}>
             {view.answer}
           </Text>
@@ -265,7 +270,7 @@ export default function Jarvis() {
           onPressIn={pressIn}
           onPressOut={pressOut}
           accessibilityRole="button"
-          accessibilityLabel={phase === 'idle' ? 'Talk' : 'Stop'}
+          accessibilityLabel={phase === 'idle' ? 'Talk' : j.isLive && phase === 'speaking' ? 'Interrupt' : j.isLive ? 'End conversation' : 'Stop'}
           accessibilityHint={phase === 'idle' ? 'Tap and speak, or hold while you speak' : undefined}
           style={({ pressed: down }) => ({ ...keys.orange, width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', transform: [{ translateY: down ? 2 : 0 }] })}
         >
