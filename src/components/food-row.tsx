@@ -6,14 +6,16 @@ import type { FoodLog } from '@/food';
 import { fmtG } from '@/lib/nutrition';
 import { font, paper, radius, space } from '@/lib/theme';
 
-/** One diary entry as a glass row: name, portion + macros, kcal. Tap to change the portion, swipe left to delete. */
-export function FoodRow({ log, onDelete }: { log: FoodLog; onDelete: () => void }) {
+/** One diary entry as a glass row: name, portion + macros, kcal. Tap to change the portion, swipe left to delete.
+ * `flat`: a plain light face instead of glass, for a row that already sits on a glass panel. */
+export function FoodRow({ log, onDelete, flat }: { log: FoodLog; onDelete: () => void; flat?: boolean }) {
+  const Face = flat ? View : Glass;
   const planned = !!log.planned;
   const sub = [log.grams != null ? `${fmtG(log.grams)} g` : 'Quick add', `P ${fmtG(log.protein)}`, `C ${fmtG(log.carbs)}`, `F ${fmtG(log.fat)}`, planned ? `planned ${log.time ?? ''}` : null].filter(Boolean).join(' · ');
   return (
     <View style={{ marginHorizontal: space.l, marginBottom: space.s }}>
       <SwipeRow onSwipeLeft={onDelete}>
-        <Glass style={{ borderRadius: radius.m, borderCurve: 'continuous', overflow: 'hidden', opacity: planned ? 0.6 : 1 }}>
+        <Face style={{ borderRadius: radius.m, borderCurve: 'continuous', overflow: 'hidden', ...(flat ? { backgroundColor: paper.key } : { opacity: planned ? 0.6 : 1 }) }}>
           <Pressable
             onPress={() => router.push({ pathname: '/food-portion', params: { logId: log.id } })}
             accessibilityRole="button"
@@ -31,7 +33,7 @@ export function FoodRow({ log, onDelete }: { log: FoodLog; onDelete: () => void 
             </View>
             <Text style={{ fontFamily: font.capsBold, fontSize: 16, color: paper.ink, fontVariant: ['tabular-nums'] }}>{Math.round(log.kcal)}</Text>
           </Pressable>
-        </Glass>
+        </Face>
       </SwipeRow>
     </View>
   );

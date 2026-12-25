@@ -113,6 +113,7 @@ async function planOnce(db: SQLiteDatabase, days: Date[], lessons: (d: Date) => 
   const suggest = list.length >= MIN_FOODS; // fewer: only times and aims, no food suggestions yet
 
   const plans: Plan[] = [];
+  const eaten = new Map<string, Set<string>>(); // the meals eaten on each day
   const old: { id: number; date: string; meal: string; time: string | null; food_id: number | null; grams: number | null }[] = [];
   for (const d of days) {
     const date = ymd(d);
@@ -124,6 +125,7 @@ async function planOnce(db: SQLiteDatabase, days: Date[], lessons: (d: Date) => 
       shake: shakes.has(l.id),
       at: l.planned === 1 && l.time ? new Date(`${date}T${l.time}`).getTime() : null,
     }));
+    eaten.set(date, new Set(logs.filter((l) => !l.planned && !l.shake).map((l) => l.meal)));
     const { meals, replace } = openMeals(logs, mealTimes(d, lessons(d), gym(d)), goal, now);
     old.push(...replace);
     for (const m of meals) {
@@ -137,8 +139,9 @@ async function planOnce(db: SQLiteDatabase, days: Date[], lessons: (d: Date) => 
   const oldSlots = await getSetting<Record<string, MealPlanSlot[]>>(db, MEAL_SLOTS_KEY, {});
   for (const d of days) {
     const date = ymd(d);
-    const kept = (oldSlots[date] ?? []).filter((x) => new Date(`${date}T${x.time}`).getTime() <= now - MEAL_GRACE_MIN * 60000 && !plans.some((p) => p.date === date && p.meal === x.meal));
-    if (kept.length) slots[date] = kept; // past slots keep their time and aim
+    const over = (x: MealPlanSlot) => eaten.get(date)!.has(x.meal) || new Date(`${date}T${x.time}`).getTime() <= now - MEAL_GRACE_MIN * 60000;
+    const kept = (oldSlots[date] ?? []).filter((x) => over(x) && !plans.some((p) => p.date === date && p.meal === x.meal));
+    if (kept.length) slots[date] = kept; // eaten and past slots keep their time and aim
   }
   for (const p of plans) (slots[p.date] ??= []).push({ meal: p.meal, time: fmtTime(new Date(p.at)), ...p.target });
   const slotsChanged = JSON.stringify(oldSlots) !== JSON.stringify(slots);
