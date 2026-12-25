@@ -1,0 +1,11 @@
+name: swift check
+on:
+  push:
+    paths: ['swift-check/**']
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc swift-check/clock.swift -o /tmp/clock && /tmp/clock
