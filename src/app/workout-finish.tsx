@@ -47,7 +47,7 @@ export default function FinishWorkout() {
             .join(', ')}`,
       )
       .join('\n');
-    const eventId = kept.length ? await addWorkoutEvent(data.workout.name, new Date(data.workout.start), end, notes) : null;
+    const eventId = kept.length ? await addWorkoutEvent(db, data.workout.name, new Date(data.workout.start), end, notes) : null;
     await finishWorkout(db, data.workout.id, eventId, countUnticked);
     await endWorkoutActivity();
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

@@ -2,7 +2,6 @@ import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { ActionSheetIOS, Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { scheduleRoutine } from '@/calendar';
 import { HeaderButton } from '@/components/header-button';
 import { GymWeek } from '@/components/gym-week';
 import { KeyRow } from '@/components/key-row';
@@ -50,7 +49,7 @@ export default function Gym() {
       if (i === 0) {
         const d = new Date();
         d.setHours(d.getHours() + 1, 0, 0, 0);
-        scheduleRoutine(r.id, r.name, d);
+        router.push({ pathname: '/gym-session', params: { routineId: r.id, name: r.name, start: d.toISOString() } });
       }
       if (i === 1)
         ActionSheetIOS.showActionSheetWithOptions({ title: 'Move to', options: ['No folder', ...folders.map((f) => f.name), 'Cancel'], cancelButtonIndex: folders.length + 1 }, (b) => {

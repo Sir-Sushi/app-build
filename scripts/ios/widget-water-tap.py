@@ -75,7 +75,9 @@ enum AIOWater {
     }
 
     AudioServicesPlaySystemSound(1519) // a tap you can feel, where iOS allows it
-    WidgetCenter.shared.reloadAllTimelines()
+    for kind in ["PlannerWidget", "WaterWidget"] {
+      WidgetCenter.shared.reloadTimelines(ofKind: kind)
+    }
   }
 }
 

@@ -45,11 +45,12 @@ jobs:
       - name: Apply Live Activity taps natively
         run: python3 scripts/ios/live-activity-tap.py
 
-      # Widgets: the water key logs with the app closed, and the clock runs by itself. After the Live Activity step.
+      # Widgets: the water key logs with the app closed, the clock runs by itself, and changes show quickly. After the Live Activity step.
       - name: Give the widgets a water key and a live clock
         run: |
           python3 scripts/ios/widget-water-tap.py
           python3 scripts/ios/widget-clock.py
+          python3 scripts/ios/widget-speed.py
 
       - name: Generate native iOS project
         run: npx expo prebuild --platform ios --clean

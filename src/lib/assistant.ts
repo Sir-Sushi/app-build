@@ -292,6 +292,14 @@ export function parseConfirm(input: string): 'yes' | 'no' | null {
   return null;
 }
 
+const NAME = /(?<=^|[\s,.!?])(?:hey |hallo |ok(?:ay)? )?(?:d?jarvis|javis|jarwis|charvis|dscharvis)(?=$|[\s,.!?])[\s,.!?]*/gi;
+
+/** The words after "Jarvis" ('' when only the name was said), or null when the name wasn't said. Spelled the ways dictation hears it. */
+export function afterName(heard: string): string | null {
+  const last = [...heard.matchAll(NAME)].at(-1);
+  return last ? heard.slice(last.index + last[0].length).trim() : null;
+}
+
 const NOT_YES = /\?|\b(?:no|nope|not|don['’]?t|cancel|stop|wait|but|instead|change|nein|nicht|kein\w*|aber|warte|stopp|lieber|stattdessen|abbrechen)\b/i;
 const STARTS_YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|do that|please do|sounds good|perfect|confirm|ja|jo|jawohl|klar|genau|gerne?|passt|mach|bitte)(?![a-zäöüß])/i;
 

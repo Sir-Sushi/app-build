@@ -132,6 +132,16 @@ export const planAutoFood = (db: SQLiteDatabase, date: string, meal: string, tim
     date, meal, food.id, food.brand ? `${food.name} · ${food.brand}` : food.name, grams, ...nVals(scale(food, grams)), time, new Date().toISOString(),
   );
 
+/** A new portion and time for a food the scheduler planned. Keeps the row, so an open confirm screen still points at it; one that was
+ * eaten or edited meanwhile stays as it is. */
+export const replanAutoFood = (db: SQLiteDatabase, id: number, time: string, food: Food, grams: number) =>
+  db.runAsync(
+    'UPDATE food_logs SET time=?, grams=?, kcal=?, protein=?, carbs=?, fat=?, fibre=?, sugar=?, salt=? WHERE id=? AND planned=1 AND auto=1',
+    time, grams, ...nVals(scale(food, grams)), id,
+  );
+/** Removes foods the scheduler planned, except ones eaten or edited meanwhile. */
+export const dropAutoFoods = (db: SQLiteDatabase, ids: number[]) => db.runAsync(`DELETE FROM food_logs WHERE planned=1 AND auto=1 AND id IN (${ids.join(',')})`);
+
 export const logLoose = (db: SQLiteDatabase, date: string, meal: string, name: string, grams: number | null, n: Nutrients) => insertLog(db, date, meal, null, name, grams, n, false);
 export const quickAdd = (db: SQLiteDatabase, date: string, meal: string, name: string, n: Nutrients) => insertLog(db, date, meal, null, name, null, n, false);
 

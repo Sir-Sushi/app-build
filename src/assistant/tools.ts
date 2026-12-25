@@ -30,8 +30,8 @@ async function openTask(db: SQLiteDatabase, id: number): Promise<Task> {
   return t;
 }
 
-async function movableEvent(id: string) {
-  const e = await getEvent(id);
+async function movableEvent(db: SQLiteDatabase, id: string) {
+  const e = await getEvent(db, id);
   if (!e || e.recurrenceRule) throw new Error('That event is gone or repeats now. Move it in the Calendar.');
   return e;
 }
@@ -50,7 +50,7 @@ export async function describe(db: SQLiteDatabase, a: Action): Promise<Preview> 
       return { title: `Move “${t.title}”`, detail: `From ${from} to ${when(a.due, a.time)}` };
     }
     case 'move_event': {
-      const e = await movableEvent(a.eventId);
+      const e = await movableEvent(db, a.eventId);
       const from = new Date(e.startDate);
       return { title: `Move “${e.title}”`, detail: `From ${when(ymd(from), fmtTime(from))} to ${when(a.date, a.time)}` };
     }
@@ -114,12 +114,12 @@ async function apply(db: SQLiteDatabase, a: Exclude<Action, { tool: 'delete_task
       return () => restoreTask(db, t);
     }
     case 'move_event': {
-      const e = await movableEvent(a.eventId);
+      const e = await movableEvent(db, a.eventId);
       const [start, end] = [new Date(e.startDate), new Date(e.endDate)];
       const notes = e.notes ?? '';
       const to = at(a.date, a.time);
-      await moveEvent(e, to, new Date(to.getTime() + end.getTime() - start.getTime())); // also pins a slot the scheduler placed
-      return () => restoreEvent(e, start.toISOString(), end.toISOString(), notes);
+      await moveEvent(db, e, to, new Date(to.getTime() + end.getTime() - start.getTime())); // also pins a slot the scheduler placed
+      return () => restoreEvent(db, e, start.toISOString(), end.toISOString(), notes);
     }
     case 'log_water': {
       await setWater(db, today, (await waterOn(db, today)) + a.ml);

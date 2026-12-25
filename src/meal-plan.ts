@@ -5,13 +5,14 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { askGemini } from '@/ai';
 import { getSetting, setSetting } from '@/db';
-import { dayLogs, getAiKey, getTargets, MEAL_SLOTS_KEY, planAutoFood, type Food, type MealPlanSlot } from '@/food';
+import { dayLogs, dropAutoFoods, getAiKey, getTargets, MEAL_SLOTS_KEY, planAutoFood, replanAutoFood, type Food, type MealPlanSlot } from '@/food';
 import { addDays, fmtTime, ymd } from '@/lib/dates';
-import { mealLabel, sum } from '@/lib/nutrition';
-import { MEAL_WEIGHT, mealTimes, portions, type Macros, type Span } from '@/lib/schedule';
+import { mealLabel } from '@/lib/nutrition';
+import { MEAL_GRACE_MIN, mealTimes, openMeals, portions, type Macros, type Span } from '@/lib/schedule';
 
 const MACROS = ['kcal', 'protein', 'carbs', 'fat'] as const;
 const PICK = 3; // foods per meal without AI
+const MAX_FOODS = 4;
 const MIN_FOODS = 8; // different foods logged in 60 days before it suggests what to eat
 type Usual = Food & { meals: string[]; n: number };
 type Plan = { date: string; meal: string; at: number; target: Macros; foods: number[] };
@@ -22,12 +23,29 @@ const SCHEMA = {
   properties: { meals: { type: 'array', items: { type: 'object', required: ['n', 'foods'], properties: { n: { type: 'integer' }, foods: { type: 'array', items: { type: 'integer' } } } } } },
 };
 
+/** The usual foods for a meal, most eaten first; all of them when none was ever eaten at it. */
+function usualAt(usual: Usual[], meal: string) {
+  const at = usual.filter((f) => f.meals.includes(meal));
+  return at.length ? at : usual;
+}
+
+/** Portions for a meal's foods. When they can't bring at least 80 % of its kcal (it took over a skipped meal's share), or only one
+ * is left with a portion, it gets more of the foods usually eaten at that meal. */
+function fill(foods: Food[], usual: Usual[], p: Plan) {
+  let grams = portions(foods, p.target);
+  for (const extra of usualAt(usual, p.meal)) {
+    const enough = foods.reduce((s, f, i) => s + (f.kcal * grams[i]) / 100, 0) >= p.target.kcal * 0.8 && grams.filter((g) => g > 0).length > 1;
+    if (enough || foods.length >= MAX_FOODS) break;
+    if (foods.some((f) => f.id === extra.id)) continue;
+    foods = [...foods, extra];
+    grams = portions(foods, p.target);
+  }
+  return foods.map((food, i) => ({ food, grams: grams[i] }));
+}
+
 /** Gemini picks 2–4 of the usual foods per meal; no key or offline → the foods most eaten at that meal. */
 async function pick(db: SQLiteDatabase, usual: Usual[], plans: Plan[]) {
-  const fallback = (p: Plan) => {
-    const at = usual.filter((f) => f.meals.includes(p.meal));
-    return (at.length ? at : usual).slice(0, PICK).map((f) => f.id);
-  };
+  const fallback = (p: Plan) => usualAt(usual, p.meal).slice(0, PICK).map((f) => f.id);
   const key = await getAiKey(db);
   if (!key) return plans.forEach((p) => (p.foods = fallback(p)));
   const foods = usual
@@ -58,7 +76,7 @@ ${meals}`,
     for (const r of out.meals ?? []) {
       const p = plans[r.n - 1];
       const ids = (r.foods ?? []).map((n) => usual[n - 1]?.id).filter((id): id is number => id != null);
-      if (p && ids.length) p.foods = [...new Set(ids)].slice(0, 4);
+      if (p && ids.length) p.foods = [...new Set(ids)].slice(0, MAX_FOODS);
     }
   } catch (e) {
     console.log(`[meals] AI pick skipped: ${String(e)}`);
@@ -66,11 +84,18 @@ ${meals}`,
   for (const p of plans) if (!p.foods.length) p.foods = fallback(p);
 }
 
+let queue: Promise<unknown> = Promise.resolve();
 /**
  * Plans today's (what's still ahead) and tomorrow's meals. `lessons(d)` and `gym(d)` give each day's lessons and gym slot.
- * Returns true when it changed something.
+ * Returns true when it changed something. One at a time: two runs side by side would both add their foods.
  */
-export async function planMeals(db: SQLiteDatabase, days: Date[], lessons: (d: Date) => Span[], gym: (d: Date) => Span | null, now: number) {
+export function planMeals(...args: Parameters<typeof planOnce>) {
+  const run = queue.then(() => planOnce(...args));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function planOnce(db: SQLiteDatabase, days: Date[], lessons: (d: Date) => Span[], gym: (d: Date) => Span | null, now: number) {
   const goal = await getTargets(db);
   if (!goal) return __DEV__ && console.log('[meals] no nutrition goal'), false; // no nutrition goal set up yet
   const rows = await db.getAllAsync<Food & { meal: string; n: number }>(
@@ -91,25 +116,20 @@ export async function planMeals(db: SQLiteDatabase, days: Date[], lessons: (d: D
   const old: { id: number; date: string; meal: string; time: string | null; food_id: number | null; grams: number | null }[] = [];
   for (const d of days) {
     const date = ymd(d);
-    const logs = await dayLogs(db, date);
-    // the plan's meals already past stay as they were (the Day keeps showing them); only what's ahead is planned again
-    const past = (time: string | null) => !!time && new Date(`${date}T${time}`).getTime() <= now;
-    const auto = logs.filter((l) => l.planned === 1 && l.auto === 1 && !past(l.time));
-    const fixed = logs.filter((l) => !(l.planned === 1 && l.auto === 1)); // eaten, or planned by hand
-    old.push(...auto);
-    // a ticked supplement (a shake) counts toward the day but leaves its meal open: the meal shrinks instead (decided 2026-12-08)
-    const supp = new Set((await db.getAllAsync<{ id: number }>('SELECT food_log_id AS id FROM supplement_logs WHERE date = ? AND food_log_id IS NOT NULL', date)).map((r) => r.id));
-    const taken = new Set(fixed.filter((l) => !supp.has(l.id)).map((l) => l.meal));
-    const slots = mealTimes(d, lessons(d), gym(d));
-    const ahead = slots.filter((s) => s.at > now && !taken.has(s.meal));
-    const left = sum(fixed);
-    const weight = ahead.reduce((s, m) => s + MEAL_WEIGHT[m.meal], 0);
-    for (const s of ahead) {
-      const share = MEAL_WEIGHT[s.meal] / weight;
-      const target = Object.fromEntries(MACROS.map((k) => [k, Math.max(0, goal[k] - left[k]) * share])) as Macros;
-      if (target.kcal < 100) continue; // the day's goal is already reached
-      const before = auto.filter((l) => l.meal === s.meal && l.food_id != null && usual.has(l.food_id)).map((l) => l.food_id!);
-      plans.push({ date, meal: s.meal, at: s.at, target, foods: [...new Set(before)] }); // keeps its foods; only portions and time change
+    const shakes = new Set((await db.getAllAsync<{ id: number }>('SELECT food_log_id AS id FROM supplement_logs WHERE date = ? AND food_log_id IS NOT NULL', date)).map((r) => r.id));
+    const logs = (await dayLogs(db, date)).map((l) => ({
+      ...l,
+      planned: l.planned === 1,
+      auto: l.auto === 1,
+      shake: shakes.has(l.id),
+      at: l.planned === 1 && l.time ? new Date(`${date}T${l.time}`).getTime() : null,
+    }));
+    const { meals, replace } = openMeals(logs, mealTimes(d, lessons(d), gym(d)), goal, now);
+    old.push(...replace);
+    for (const m of meals) {
+      if (m.target.kcal < 100) continue; // the day's goal is already reached
+      const before = replace.filter((l) => l.meal === m.meal && l.food_id != null && usual.has(l.food_id)).map((l) => l.food_id!);
+      plans.push({ date, ...m, foods: [...new Set(before)] }); // keeps its foods; only portions and time change
     }
   }
   // when to eat, with each meal's aim (Today and Food show these even before there's enough data to suggest food)
@@ -117,7 +137,7 @@ export async function planMeals(db: SQLiteDatabase, days: Date[], lessons: (d: D
   const oldSlots = await getSetting<Record<string, MealPlanSlot[]>>(db, MEAL_SLOTS_KEY, {});
   for (const d of days) {
     const date = ymd(d);
-    const kept = (oldSlots[date] ?? []).filter((x) => new Date(`${date}T${x.time}`).getTime() <= now && !plans.some((p) => p.date === date && p.meal === x.meal));
+    const kept = (oldSlots[date] ?? []).filter((x) => new Date(`${date}T${x.time}`).getTime() <= now - MEAL_GRACE_MIN * 60000 && !plans.some((p) => p.date === date && p.meal === x.meal));
     if (kept.length) slots[date] = kept; // past slots keep their time and aim
   }
   for (const p of plans) (slots[p.date] ??= []).push({ meal: p.meal, time: fmtTime(new Date(p.at)), ...p.target });
@@ -125,24 +145,30 @@ export async function planMeals(db: SQLiteDatabase, days: Date[], lessons: (d: D
   if (slotsChanged) await setSetting(db, MEAL_SLOTS_KEY, slots);
   if (!suggest) {
     if (__DEV__) console.log(`[meals] times only (${list.length} of ${MIN_FOODS} foods logged)`, plans.map((p) => `${p.date.slice(5)} ${fmtTime(new Date(p.at))} ${p.meal}`));
-    if (old.length) await db.runAsync(`DELETE FROM food_logs WHERE id IN (${old.map((o) => o.id).join(',')})`);
+    if (old.length) await dropAutoFoods(db, old.map((o) => o.id));
     return slotsChanged || old.length > 0;
   }
   const unpicked = plans.filter((p) => !p.foods.length);
   if (unpicked.length) await pick(db, list, unpicked);
 
-  const next = plans.flatMap((p) => {
-    const foods = p.foods.map((id) => usual.get(id)!);
-    const grams = portions(foods, p.target);
-    return foods.map((food, i) => ({ date: p.date, meal: p.meal, time: fmtTime(new Date(p.at)), food, grams: grams[i] })).filter((x) => x.grams > 0);
-  });
+  const next = plans.flatMap((p) =>
+    fill(p.foods.map((id) => usual.get(id)!), list, p)
+      .filter((x) => x.grams > 0)
+      .map((x) => ({ date: p.date, meal: p.meal, time: fmtTime(new Date(p.at)), ...x })),
+  );
   const sig = (x: { date: string; meal: string; time: string | null; food_id: number | null; grams: number | null }) => `${x.date}|${x.meal}|${x.time}|${x.food_id}|${x.grams}`;
   const same = old.map(sig).sort().join() === next.map((x) => sig({ ...x, food_id: x.food.id })).sort().join();
   if (__DEV__) console.log('[meals]', same ? 'unchanged' : next.map((x) => `${x.date.slice(5)} ${x.time} ${x.meal}: ${x.grams} g ${x.food.name}`));
   if (same) return slotsChanged;
   await db.withTransactionAsync(async () => {
-    for (const o of old) await db.runAsync('DELETE FROM food_logs WHERE id = ?', o.id);
-    for (const x of next) await planAutoFood(db, x.date, x.meal, x.time, x.food, x.grams);
+    const gone = new Set(old);
+    for (const x of next) {
+      const row = old.find((o) => gone.has(o) && o.date === x.date && o.meal === x.meal && o.food_id === x.food.id);
+      if (row) gone.delete(row);
+      if (row) await replanAutoFood(db, row.id, x.time, x.food, x.grams);
+      else await planAutoFood(db, x.date, x.meal, x.time, x.food, x.grams);
+    }
+    if (gone.size) await dropAutoFoods(db, [...gone].map((o) => o.id));
   });
   return true;
 }

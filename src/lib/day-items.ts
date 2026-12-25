@@ -112,6 +112,6 @@ export function focusItem(items: DayItem[], now: Date) {
 
 /** Swipe-delete with a few seconds to undo. Keys match the list keys, so the item hides at once. */
 export function deleteItem(db: SQLiteDatabase, item: DayItem) {
-  if (item.event) return deleteWithUndo(item.key, item.title, () => deleteEvent(item.event!));
+  if (item.event) return deleteWithUndo(item.key, item.title, () => deleteEvent(db, item.event!));
   if (item.task) return deleteWithUndo(item.key, item.title, () => deleteTask(db, item.task!));
 }

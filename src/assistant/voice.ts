@@ -2,17 +2,14 @@
 // on the phone only (requiresOnDeviceRecognition): no sound leaves it here, so when a language isn't available we say so instead of
 // falling back to Apple's servers. Answers are read by the iPhone's own voices.
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { Ears, LOCALE } from '@/assistant/ears';
+import { stopWake } from '@/assistant/wake';
 import { getSetting, setSetting } from '@/db';
 import { rankVoices, type Lang, type VoiceInfo } from '@/lib/assistant';
 import type { LiveVoice } from '@/lib/live';
 
-// shortcut: guarded requires so the JS still runs on an older dev build without the two speech modules (typing works there); drop them after everyone has the new build.
-let Ears: typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule | null = null;
+// shortcut: guarded like Ears (ears.ts)
 let Mouth: typeof import('expo-speech') | null = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  Ears = require('expo-speech-recognition').ExpoSpeechRecognitionModule;
-} catch {}
 try {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   Mouth = require('expo-speech');
@@ -20,17 +17,25 @@ try {
 
 export const canListen = !!Ears;
 
-/** `live` = talk with Gemini's voice, which sends the sound to Google (the user's choice, 2026-12-25). */
-export type VoiceSettings = { lang: Lang; aloud: boolean; listenOnOpen: boolean; voice: Partial<Record<Lang, string>>; live: boolean; liveVoice: LiveVoice };
+/** `wake` = saying "Jarvis" opens it while the app is open (heard on the phone only). `live` = talk with Gemini's voice, which sends the sound to Google (the user's choice, 2026-12-25). */
+export type VoiceSettings = { lang: Lang; aloud: boolean; listenOnOpen: boolean; voice: Partial<Record<Lang, string>>; live: boolean; liveVoice: LiveVoice; wake: boolean };
 const VOICE_KEY = 'jarvis_voice';
-const DEFAULTS: VoiceSettings = { lang: 'en', aloud: true, listenOnOpen: true, voice: {}, live: true, liveVoice: 'Charon' };
+const DEFAULTS: VoiceSettings = { lang: 'en', aloud: true, listenOnOpen: true, voice: {}, live: true, liveVoice: 'Charon', wake: true };
 export const getVoice = async (db: SQLiteDatabase): Promise<VoiceSettings> => ({ ...DEFAULTS, ...(await getSetting<Partial<VoiceSettings>>(db, VOICE_KEY, {})) });
-export const setVoice = async (db: SQLiteDatabase, v: Partial<VoiceSettings>) => setSetting(db, VOICE_KEY, { ...(await getVoice(db)), ...v });
+const changed = new Set<() => void>();
+export async function setVoice(db: SQLiteDatabase, v: Partial<VoiceSettings>) {
+  await setSetting(db, VOICE_KEY, { ...(await getVoice(db)), ...v });
+  changed.forEach((l) => l());
+}
+export function onVoiceChange(l: () => void) {
+  changed.add(l);
+  return () => {
+    changed.delete(l);
+  };
+}
 
 /** The microphone was allowed before, so Jarvis may start listening without surprising anyone with a permission question. */
 export const micAllowed = async () => (await Ears?.getMicrophonePermissionsAsync().catch(() => null))?.granted ?? false;
-
-const LOCALE: Record<Lang, string> = { en: 'en-GB', de: 'de-DE' };
 
 /** Why listening didn't work: no-build = this build lacks the module, denied = microphone off, language = not on this iPhone. */
 export type ListenFailure = 'no-build' | 'denied' | 'language' | 'silence' | 'other';
@@ -52,6 +57,7 @@ let sessions = 0;
 
 /** Listens once. Ends on stop(), or by itself after a pause once auto() was called. `hints` are names it should get right. */
 export function listen(lang: Lang, hints: string[], on: Handlers): Listening {
+  stopWake();
   const mic = Ears;
   let heard = '';
   let over = false;

@@ -257,6 +257,18 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => Promise<void>))[] = [
   `
   CREATE TABLE widget_taps (id TEXT PRIMARY KEY);
   `,
+  // v16: gym sessions, planned and finished, which used to be events in the iOS calendar (src/gym-events.ts)
+  `
+  CREATE TABLE gym_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    start TEXT NOT NULL,              -- ISO
+    end TEXT NOT NULL,                -- ISO
+    notes TEXT NOT NULL DEFAULT '',   -- tags: aio:routine:<id>, aio:auto, aio:workout
+    ical_id TEXT UNIQUE               -- the iOS event it was taken over from
+  );
+  CREATE INDEX gym_events_start ON gym_events(start);
+  `,
 ];
 
 export async function getSetting<T>(db: SQLiteDatabase, key: string, fallback: T): Promise<T> {

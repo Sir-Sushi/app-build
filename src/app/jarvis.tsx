@@ -9,6 +9,7 @@ import { useUnreadBriefing } from '@/assistant/briefing';
 import type { Here } from '@/assistant/context';
 import { useJarvis, type Trouble } from '@/assistant/use-jarvis';
 import { getVoice, micAllowed, type Listening } from '@/assistant/voice';
+import { setSheet } from '@/assistant/wake';
 import { DotBand } from '@/components/dot-band';
 import { Led } from '@/components/led';
 import { setAiKey } from '@/food';
@@ -54,7 +55,7 @@ const TROUBLE: Partial<Record<Trouble, string>> = {
 export default function Jarvis() {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
-  const p = useLocalSearchParams<{ screen?: string; date?: string; meal?: string; exerciseId?: string; taskId?: string; workoutId?: string; brief?: string }>();
+  const p = useLocalSearchParams<{ screen?: string; date?: string; meal?: string; exerciseId?: string; taskId?: string; workoutId?: string; brief?: string; talk?: string; say?: string }>();
   const here: Here | null = p.screen ? { screen: p.screen, date: p.date, meal: p.meal, exerciseId: p.exerciseId, taskId: p.taskId ? Number(p.taskId) : undefined, workoutId: p.workoutId ? Number(p.workoutId) : undefined } : null;
   const j = useJarvis(here);
   const { phase, view, voice } = j;
@@ -73,17 +74,30 @@ export default function Jarvis() {
     }, [reloadVoice]),
   );
 
-  // How it opens: with the briefing that was asked for or is waiting, else listening, else quietly.
-  const open = useRef(async (asked?: string) => {
+  // How it opens: by his name or the Action button, talking; with the briefing that was asked for or is waiting, else listening, else quietly.
+  const open = useRef(async (asked?: string, talk?: string, say?: string) => {
+    if (talk) {
+      setTyping(false);
+      return say ? j.send(say, true) : j.talk(await getVoice(db)).auto();
+    }
     const kind = asked === 'morning' || asked === 'evening' ? asked : waiting;
     if (kind) return j.brief(kind);
     const [v, mic, screenReader] = await Promise.all([getVoice(db), micAllowed(), AccessibilityInfo.isScreenReaderEnabled()]);
     if (v.listenOnOpen && mic && !screenReader) j.talk(v).auto();
   });
-  const { brief } = p;
+  const { brief, talk, say } = p;
   useEffect(() => {
-    open.current(brief);
-  }, [brief]);
+    open.current(brief, talk, say);
+  }, [brief, talk, say]);
+
+  const busy = phase !== 'idle' || typing;
+  useFocusEffect(
+    useCallback(() => {
+      setSheet(busy ? 'busy' : 'free');
+      return () => setSheet('busy'); // the settings or the conversation are on top
+    }, [busy]),
+  );
+  useEffect(() => () => setSheet('closed'), []);
 
   const more = view.proposal && view.proposal.previews.length > 1;
   useEffect(() => {

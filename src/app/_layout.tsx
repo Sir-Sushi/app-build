@@ -13,9 +13,11 @@ import { migrate } from '@/db';
 import { font, paper } from '@/lib/theme';
 import { requestNotificationAccess } from '@/notifications';
 import { JarvisBriefings } from '@/components/jarvis-briefings';
+import { JarvisWake } from '@/components/jarvis-wake';
 import { withJarvisKey } from '@/components/jarvis-screen-key';
 import { UndoToast } from '@/components/undo-toast';
 import { syncGmail } from '@/gmail';
+import { watchMeals } from '@/meal-watch';
 import { runScheduler } from '@/scheduler';
 import { listenWorkoutActivityTaps } from '@/workout-activity';
 import { syncUntis } from '@/webuntis';
@@ -44,6 +46,7 @@ function UntisAutoSync() {
   const db = useSQLiteContext();
   useEffect(() => listenWorkoutActivityTaps(db), [db]); // lock screen workout keys, on any screen
   useEffect(() => watchWidgets(db), [db]); // home and lock screen widgets
+  useEffect(() => watchMeals(db), [db]); // the rest of the day's meals follow what was eaten
   useEffect(() => {
     const run = () => {
       Promise.allSettled([
@@ -99,6 +102,7 @@ export default function RootLayout() {
             <Stack.Screen name="stats" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="food-stats" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="routine" options={{ presentation: 'modal', ...modalHeader }} />
+            <Stack.Screen name="gym-session" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="exercises" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="exercise/[id]" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="food-goal" options={{ presentation: 'modal', ...modalHeader }} />
@@ -125,6 +129,7 @@ export default function RootLayout() {
           <UndoToast />
           <UntisAutoSync />
           <JarvisBriefings />
+          <JarvisWake />
         </SQLiteProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

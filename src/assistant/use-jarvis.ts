@@ -12,6 +12,7 @@ import { startLive, type Live, type LiveState } from '@/assistant/live';
 import { allowMic, canTalkLive } from '@/assistant/live-audio';
 import { describe, runActions, type Preview } from '@/assistant/tools';
 import { canListen, getVoice, hush, listen, micAllowed, setVoice, speak, type ListenFailure, type Listening, type VoiceSettings } from '@/assistant/voice';
+import { stopWake } from '@/assistant/wake';
 import { agrees, isDestructive, parseConfirm, type Action, type BriefingKind, type Lang } from '@/lib/assistant';
 
 export type Phase = 'idle' | LiveState;
@@ -130,8 +131,9 @@ export function useJarvis(here: Here | null) {
     const said = text.trim();
     if (!said) return;
     if (aloud && live.current) return live.current.ask(said);
-    if (aloud && voice && wantsLive(voice) && (await micAllowed()) && !(await AccessibilityInfo.isScreenReaderEnabled())) {
-      await converse(voice, { first: { said }, simple: () => void sendSimple(said, true) });
+    const v = voice ?? (await getVoice(db)); // a question that opens the sheet comes before it is loaded
+    if (aloud && wantsLive(v) && (await micAllowed()) && !(await AccessibilityInfo.isScreenReaderEnabled())) {
+      await converse(v, { first: { said }, simple: () => void sendSimple(said, true) });
       return live.current?.ask(said);
     }
     return sendSimple(said, aloud);
@@ -207,6 +209,7 @@ export function useJarvis(here: Here | null) {
   /** Opens a live conversation. When it can't start, says why and does it the `simple` way. `opening` tells the AI how to begin, `first` is shown meanwhile. */
   const converse = async (v: VoiceSettings, { opening, first = {}, simple = () => talkSimple(v.lang).auto() }: { opening?: string; first?: Partial<View>; simple?: () => void } = {}) => {
     stop();
+    stopWake();
     const id = turn.current;
     lastTry.current = () => {
       void converse(v, { opening, first, simple });

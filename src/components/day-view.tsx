@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { ActionSheetIOS, Pressable, Text, View } from 'react-native';
 import Animated, { scrollTo, useAnimatedProps, useAnimatedRef, useFrameCallback, useScrollOffset, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +27,7 @@ export function createAt(start: Date, onChanged: () => void) {
  * underneath. Opens at the top; also auto-scrolls while dragging a block near an edge.
  */
 export function DayView({ day, header }: { day: Date; header: React.ReactNode }) {
+  const db = useSQLiteContext();
   const { events, tasks, meals, supplements, lessons, error, reload } = useDayData(day);
   const insets = useSafeAreaInsets();
   const lock = useSharedValue(0);
@@ -67,7 +69,7 @@ export function DayView({ day, header }: { day: Date; header: React.ReactNode })
               {allDay.map((e) => (
                 <Pressable
                   key={e.event.id + e.event.startDate}
-                  onPress={() => openEvent(e.event).then(reload)}
+                  onPress={() => openEvent(db, e.event).then(reload)}
                   accessibilityRole="button"
                   style={{ ...keys[e.own ? 'black' : 'light'], borderRadius: radius.s, borderCurve: 'continuous', paddingHorizontal: space.m, paddingVertical: 6 }}
                 >

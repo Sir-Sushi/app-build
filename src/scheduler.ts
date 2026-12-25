@@ -3,7 +3,8 @@
 // Placement is plain arithmetic (src/lib/schedule.ts); Gemini only estimates durations, priorities and study sessions, once each.
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { askGemini } from '@/ai';
-import { AUTO_TAG, ROUTINE_TAG, WORKOUT_TAG, createPlannerEvent, deleteEventById, listVisibleEvents, routineIdOf } from '@/calendar';
+import { AUTO_TAG, ROUTINE_TAG, WORKOUT_TAG, deleteEventById, listVisibleEvents, routineIdOf, takeOverOldGymEvents } from '@/calendar';
+import { createGymEvent } from '@/gym-events';
 import { getSetting, setSetting } from '@/db';
 import { getAiKey, plannedMeals } from '@/food';
 import { addDays, addMinutes, fromYmd, startOfDay, startOfWeek, ymd } from '@/lib/dates';
@@ -33,6 +34,9 @@ export function onScheduled(cb: () => void) {
     listeners.delete(cb);
   };
 }
+
+/** Tells the screens the plan changed. */
+export const scheduleChanged = () => listeners.forEach((cb) => cb());
 
 let running: Promise<void> | null = null;
 /** Plans the next 7 days. Single-flight: a call while one runs joins it. Never throws (logs instead). */
@@ -165,6 +169,8 @@ const log = (...a: unknown[]) => __DEV__ && console.log('[scheduler]', ...a);
 
 async function run(db: SQLiteDatabase) {
   log('run');
+  const tookOver = await takeOverOldGymEvents(db).catch((e) => console.log(`[scheduler] old gym events: ${String(e)}`));
+  if (tookOver) listeners.forEach((cb) => cb());
   const exams = await examsAhead(db);
   await estimate(db, exams).catch((e) => console.log(`[scheduler] AI estimate skipped: ${String(e)}`));
   await syncStudy(db, exams);
@@ -274,7 +280,7 @@ async function run(db: SQLiteDatabase) {
   const liftedOn = (e: (typeof slots)[number], finished: boolean) => done.some((w) => (!finished || w.end) && ymd(new Date(w.start)) === ymd(new Date(e.event.startDate)));
   const replaced = slots.filter((e) => e.own && liftedOn(e, true));
   const missed = slots.filter((e) => new Date(e.event.endDate).getTime() < now && !liftedOn(e, false));
-  for (const e of replaced) await deleteEventById(e.event.id);
+  for (const e of replaced) await deleteEventById(db, e.event.id);
   if (replaced.length) log('replaced gym slots', replaced.map((e) => `${e.event.title} @ ${fmt(new Date(e.event.startDate).getTime())}`));
   const fixed = [
     ...done.map((w) => ({ day: ymd(new Date(w.start)), name: w.name })),
@@ -330,11 +336,11 @@ async function run(db: SQLiteDatabase) {
     undoTasks.push({ id: t.id, start: t.start, duration: t.duration_min, auto: t.auto });
     await moveTask(db, t.id, st != null ? new Date(st) : null, minutes, st != null ? 1 : null);
   }
-  for (const e of droppedEvents) await deleteEventById(e.event.id);
+  for (const e of droppedEvents) await deleteEventById(db, e.event.id);
   for (const [key, g] of gymJobs) {
     const st = placed.get(key);
     if (st == null) continue;
-    created.push(await createPlannerEvent(g.name, new Date(st), addMinutes(new Date(st), gym.minutes), `${ROUTINE_TAG}${g.routineId}\n${AUTO_TAG}`));
+    created.push(await createGymEvent(db, g.name, new Date(st), addMinutes(new Date(st), gym.minutes), `${ROUTINE_TAG}${g.routineId}\n${AUTO_TAG}`));
   }
 
   const changed = undoTasks.length + Math.max(created.length, droppedEvents.length);
@@ -346,7 +352,7 @@ async function run(db: SQLiteDatabase) {
     // Undo puts tasks back where they were and pins them; new gym slots are removed (a moved one isn't restored: shortcut)
     await changedWithUndo(msg, async () => {
       for (const u of undoTasks) await moveTask(db, u.id, u.start ? new Date(u.start) : null, u.duration, 0);
-      for (const id of created) await deleteEventById(id);
+      for (const id of created) await deleteEventById(db, id);
       listeners.forEach((cb) => cb());
     });
   }

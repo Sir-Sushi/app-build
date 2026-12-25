@@ -89,7 +89,7 @@ export async function deleteSupplement(db: SQLiteDatabase, id: number) {
 // ---------- timing ----------
 
 /** The gym on `date`: a finished workout first, else a planned gym event; null on a rest day. */
-async function gymOn(db: SQLiteDatabase, date: string) {
+export async function gymOn(db: SQLiteDatabase, date: string) {
   const day = fromYmd(date);
   const w = await db.getFirstAsync<{ start: string; end: string }>(
     'SELECT start, end FROM workouts WHERE end IS NOT NULL AND start >= ? AND start < ? ORDER BY start',

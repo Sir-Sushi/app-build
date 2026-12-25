@@ -93,9 +93,10 @@ const Planner = (props: Props = {}, environment: WidgetEnvironment) => {
   const body = (size: number, color: string) => [font({ family: 'InterTight-Medium', size }), foregroundStyle(color), lineLimit(1)];
   const bold = (size: number, color: string) => [font({ family: 'InterTight-SemiBold', size }), foregroundStyle(color), lineLimit(1), minimumScaleFactor(0.8)];
 
-  // each Doto character is 0.6 of the size wide; fixed widths, because a running text would take all the room it can get
+  // Each Doto character is 0.6 of the size wide. Fixed widths, because a running text would take all the room it can get; 2 pt to
+  // spare inside, because one that is a hair too wide turns into "…". The font keeps its size: scripts/ios/widget-clock.py.
   const clock = (size: number) => {
-    const digits = (width: number, color: string) => [font({ family: 'DotoAIO-Black', size }), foregroundStyle(color), lineLimit(1), frame({ width, height: size })];
+    const digits = (width: number, color: string) => [font({ family: 'DotoAIO-Black', size }), foregroundStyle(color), lineLimit(1), frame({ width: width + 2, height: size, alignment: 'leading' }), frame({ width, alignment: 'leading' })];
     const now = new Date();
     return (
       <ZStack alignment="leading" modifiers={[accessibilityElement('combine')]}>
@@ -156,7 +157,8 @@ const Planner = (props: Props = {}, environment: WidgetEnvironment) => {
       ? [strokeBorder({ color: c.text, style: { lineWidth: 1.5 }, shape: 'roundedRectangle' as const, cornerRadius: 14 })]
       : [background(on ? c.orange : c.key, shapes.roundedRectangle({ cornerRadius: 14 }))]),
   ];
-  const litres = `${Math.round((props.water ?? 0) / 10) / 100} L`;
+  const litresOf = (ml: number) => `${Math.round(ml / 10) / 100} L`;
+  const litres = litresOf(props.water ?? 0);
   const label = (key: WidgetProps['key'], symbol: 'camera.fill' | 'drop.fill' | 'dumbbell.fill', text: string, under?: string) => {
     const on = props.key === key;
     const color = on && !tinted ? c.ink : c.text;
@@ -178,6 +180,7 @@ const Planner = (props: Props = {}, environment: WidgetEnvironment) => {
       </Link>
       <Button target="water" onPress={() => {}} modifiers={[buttonStyle('plain'), accessibilityLabel(`Log a glass of water, 250 millilitres. ${litres} today`)]}>
         {label('water', 'drop.fill', '250 ml', litres)}
+        {label('water', 'drop.fill', '250 ml', litresOf((props.water ?? 0) + 250)) /* shows from the touch on: scripts/ios/widget-speed.py */}
       </Button>
       <Link destination={props.gymUrl ?? 'aioplanner://gym'} modifiers={[accessibilityLabel(gymText)]}>
         {label('gym', 'dumbbell.fill', props.gym === 'resume' ? 'Resume' : 'Gym')}
@@ -315,9 +318,20 @@ const Kcal = (props: Props = {}) => {
 };
 
 // the names are the widget kinds in app.json; the native water key (scripts/ios/widget-water-tap.py) knows the first two
-const widgets: Widget<Props>[] = [createWidget<Props>('PlannerWidget', Planner), createWidget<Props>('WaterWidget', Water), createWidget<Props>('KcalWidget', Kcal)];
+const widgets: { widget: Widget<Props>; pick: (p: WidgetProps) => Props; sent?: string }[] = [
+  { widget: createWidget<Props>('PlannerWidget', Planner), pick: (p) => p },
+  { widget: createWidget<Props>('WaterWidget', Water), pick: ({ state, day, water, waterGoal }) => ({ state, day, water, waterGoal }) },
+  { widget: createWidget<Props>('KcalWidget', Kcal), pick: ({ state, kcal, kcalGoal }) => ({ state, ...(kcal == null ? null : { kcal, kcalGoal }) }) },
+];
 
-export function sendTimeline(entries: WidgetEntry[]) {
-  const timeline = entries.map((e) => ({ date: new Date(e.at), props: e.props }));
-  for (const w of widgets) w.updateTimeline(timeline);
+/** Hands each widget the moments that look different on it, and only when something changed since the last time (or `force`). */
+export function sendTimeline(entries: WidgetEntry[], force = false) {
+  for (const w of widgets) {
+    const looks = entries.map((e) => ({ at: e.at, props: w.pick(e.props) })).map((e) => ({ ...e, json: JSON.stringify(e.props) }));
+    const moments = looks.filter((e, i) => !i || e.json !== looks[i - 1].json);
+    const now = JSON.stringify(moments.map((e, i) => [i ? e.at : 0, e.json])); // the first entry's time is just "now"
+    if (now === w.sent && !force) continue;
+    w.widget.updateTimeline(moments.map((e) => ({ date: new Date(e.at), props: e.props })));
+    w.sent = now;
+  }
 }

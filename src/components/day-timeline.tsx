@@ -179,9 +179,9 @@ export function DayTimeline({ day, events, tasks, lessons, meals = [], supplemen
                 subtitle={`${missed ? 'Missed · ' : ''}${fmtTime(s)}–${fmtTime(en)}${ev.location ? ` · ${ev.location}` : ''}`}
                 done={en < now && !missed}
                 draggable={it.e.editable && !ev.allDay}
-                onPress={() => openEvent(ev).then(onChanged)}
-                onDelete={it.e.editable ? () => deleteWithUndo(it.key, ev.title, () => deleteEvent(ev)) : undefined}
-                onCommit={(move, resize) => moveEvent(ev, addMinutes(s, move), addMinutes(en, move + resize)).then(onChanged, (e) => {
+                onPress={() => openEvent(db, ev).then(onChanged)}
+                onDelete={it.e.editable ? () => deleteWithUndo(it.key, ev.title, () => deleteEvent(db, ev)) : undefined}
+                onCommit={(move, resize) => moveEvent(db, ev, addMinutes(s, move), addMinutes(en, move + resize)).then(onChanged, (e) => {
                     console.log(`[drag] saving event failed: ${String(e)}`);
                     Alert.alert("Couldn't move the event", String(e));
                     onChanged();

@@ -57,7 +57,7 @@ export default function WorkoutDetail() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          if (workout.calendar_event_id) await deleteEventById(workout.calendar_event_id);
+          if (workout.calendar_event_id) await deleteEventById(db, workout.calendar_event_id);
           await deleteWorkout(db, workout.id);
           router.back();
         },

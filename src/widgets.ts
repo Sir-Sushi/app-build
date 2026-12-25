@@ -19,7 +19,7 @@ import { lessonsForDay, onUntisSynced } from '@/webuntis';
 
 // builds without the widgets must not crash
 let shared: string | null = null; // the folder the app and the widgets share
-let send: ((entries: WidgetEntry[]) => void) | null = null;
+let send: ((entries: WidgetEntry[], force: boolean) => void) | null = null;
 try {
   /* eslint-disable @typescript-eslint/no-require-imports */
   shared = require('expo-widgets').widgetsDirectory ?? null;
@@ -124,9 +124,8 @@ async function logWaterTaps(db: SQLiteDatabase): Promise<number> {
 
 let running: Promise<void> | null = null;
 let again = false;
-let last = '';
 
-/** Logs waiting taps, then sends the widgets a fresh timeline (only when something on it changed). Joins a send that's running. */
+/** Logs waiting taps, then sends each widget a fresh timeline (only when something on it changed). Joins a send that's running. */
 export function syncWidgets(db: SQLiteDatabase): Promise<void> {
   if (running) {
     again = true;
@@ -136,13 +135,8 @@ export function syncWidgets(db: SQLiteDatabase): Promise<void> {
     try {
       do {
         again = false;
-        await logWaterTaps(db);
-        const entries = widgetTimeline(await loadInput(db));
-        const json = JSON.stringify(entries.map((e, i) => [i ? e.at : 0, e.props])); // the first entry's time is just "now"
-        if (json !== last) {
-          send?.(entries);
-          last = json;
-        }
+        const tapped = await logWaterTaps(db);
+        send?.(widgetTimeline(await loadInput(db)), tapped > 0); // a tap already changed what the widgets hold
         if (await logWaterTaps(db)) again = true; // tapped while we were busy: that send didn't have it
       } while (again);
     } catch (e) {
@@ -155,14 +149,14 @@ export function syncWidgets(db: SQLiteDatabase): Promise<void> {
 }
 
 // everything the widgets show; the app's other tables don't matter
-const TABLES = new Set(['water_logs', 'food_logs', 'tasks', 'events', 'workouts', 'supplements', 'supplement_logs', 'settings']);
+const TABLES = new Set(['water_logs', 'food_logs', 'tasks', 'events', 'gym_events', 'workouts', 'supplements', 'supplement_logs', 'settings']);
 
 /** Keeps the widgets current while the app is open: after any change to their data, and when the app opens or closes. */
 export function watchWidgets(db: SQLiteDatabase) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const soon = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => syncWidgets(db), 400); // a meal writes many rows
+    timer = setTimeout(() => syncWidgets(db), 100); // a meal writes many rows
   };
   const now = () => {
     clearTimeout(timer);

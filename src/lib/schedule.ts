@@ -139,12 +139,42 @@ export function mealTimes(day: Date, lessons: Span[], gym: Span | null): MealSlo
 export type Macros = { kcal: number; protein: number; carbs: number; fat: number };
 const MACROS = ['kcal', 'protein', 'carbs', 'fat'] as const;
 
+/** How long after its time a meal can still be eaten as planned; after that it counts as skipped. */
+export const MEAL_GRACE_MIN = 60;
+
+/** A food log as the meal planner sees it. `shake`: logged by a ticked supplement. `at`: when it's planned (null once eaten). */
+export type MealLog = Macros & { id: number; meal: string; planned: boolean; auto: boolean; shake: boolean; at: number | null };
+
+/**
+ * The day's meals still to plan, each with its share of what's left of `goal`, and which of the planner's own logs (`replace`)
+ * make way for them. What was eaten counts as eaten, whatever had been planned. A planned meal nobody logged stops counting
+ * `MEAL_GRACE_MIN` after its time, so its share goes to the meals after it.
+ */
+export function openMeals<T extends MealLog>(logs: T[], slots: MealSlot[], goal: Macros, now: number) {
+  const cut = now - MEAL_GRACE_MIN * MIN;
+  const past = (l: T) => l.at != null && l.at <= cut;
+  // a shake counts toward the day but leaves its meal open: the meal shrinks instead (decided 2026-12-08)
+  const eaten = new Set(logs.filter((l) => !l.planned && !l.shake).map((l) => l.meal));
+  const byHand = new Set(logs.filter((l) => l.planned && !l.auto && !eaten.has(l.meal)).map((l) => l.meal)); // planned or edited by hand: left alone
+  const ahead = slots.filter((s) => s.at > cut && !eaten.has(s.meal) && !byHand.has(s.meal));
+  // the planner's foods go when their meal was eaten (as something else) or is planned again; a skipped meal keeps showing them
+  const replace = logs.filter((l) => l.planned && l.auto && !byHand.has(l.meal) && (eaten.has(l.meal) || !past(l) || ahead.some((s) => s.meal === l.meal)));
+  const counted = logs.filter((l) => !replace.includes(l) && !past(l));
+  const weight = ahead.reduce((s, m) => s + MEAL_WEIGHT[m.meal], 0);
+  const left = (k: keyof Macros) => Math.max(0, goal[k] - counted.reduce((s, l) => s + l[k], 0));
+  const meals = ahead.map((s) => ({ ...s, target: Object.fromEntries(MACROS.map((k) => [k, (left(k) * MEAL_WEIGHT[s.meal]) / weight])) as Macros }));
+  return { meals, replace };
+}
+
 /**
  * Grams of each food (values per 100 g) so the meal comes as close as it can to `t`: least squares on relative error
  * (kcal counts double), by coordinate descent, each portion 0–`maxG` g, rounded to 5 g; under 10 g is left out (0).
+ * A macro's error is never weighed against less than a fifth of the meal's kcal: with the day's protein already eaten its
+ * target is 0, and a few grams over would otherwise outweigh all the kcal still missing.
  */
 export function portions(foods: Macros[], t: Macros, maxG = 500): number[] {
-  const w = MACROS.map((k) => (k === 'kcal' ? 2 : 1) / Math.max(1, t[k]) ** 2);
+  const least: Macros = { kcal: 1, protein: t.kcal / 5 / 4, carbs: t.kcal / 5 / 4, fat: t.kcal / 5 / 9 };
+  const w = MACROS.map((k) => (k === 'kcal' ? 2 : 1) / Math.max(1, least[k], t[k]) ** 2);
   const g = foods.map(() => 100);
   for (let it = 0; it < 200; it++)
     foods.forEach((f, i) => {

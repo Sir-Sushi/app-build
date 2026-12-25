@@ -90,11 +90,11 @@ export default function Today() {
             if (it.meal) return router.push({ pathname: it.meal.items.length ? '/food-confirm' : '/food-add', params: { date: today, meal: it.meal.meal } }); // nothing planned yet: log it
             const ev = it.event!;
             const routineId = routineIdOf(ev.notes);
-            if (!routineId) return openEvent(ev).then(reload);
+            if (!routineId) return openEvent(db, ev).then(reload);
             // a scheduled routine: start it right here
-            ActionSheetIOS.showActionSheetWithOptions({ title: it.title, options: ['Start workout', 'Open event', 'Cancel'], cancelButtonIndex: 2 }, (i) => {
+            ActionSheetIOS.showActionSheetWithOptions({ title: it.title, options: ['Start workout', 'Change day or time', 'Cancel'], cancelButtonIndex: 2 }, (i) => {
               if (i === 0) beginWorkout(db, routineId);
-              if (i === 1) openEvent(ev).then(reload);
+              if (i === 1) openEvent(db, ev).then(reload);
             });
           }}
           onLongPress={(it) => (it.supplement ? router.push({ pathname: '/supplement', params: { id: it.supplement.id } }) : router.push({ pathname: '/task', params: { id: it.task!.id } }))}
