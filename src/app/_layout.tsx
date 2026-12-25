@@ -19,9 +19,12 @@ import { syncGmail } from '@/gmail';
 import { runScheduler } from '@/scheduler';
 import { listenWorkoutActivityTaps } from '@/workout-activity';
 import { syncUntis } from '@/webuntis';
+import { watchWidgets } from '@/widgets';
 
 // The device body is always warm paper (light): native pickers, sheets and keyboards follow it.
 Appearance.setColorScheme('light');
+
+const DB_OPTIONS = { enableChangeListener: true }; // the widgets follow every change (src/widgets.ts)
 
 const theme = {
   ...DefaultTheme,
@@ -40,6 +43,7 @@ const modalHeader = {
 function UntisAutoSync() {
   const db = useSQLiteContext();
   useEffect(() => listenWorkoutActivityTaps(db), [db]); // lock screen workout keys, on any screen
+  useEffect(() => watchWidgets(db), [db]); // home and lock screen widgets
   useEffect(() => {
     const run = () => {
       Promise.allSettled([
@@ -82,12 +86,13 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: paper.body }}>
       <ThemeProvider value={theme}>
-        <SQLiteProvider databaseName="planner.db" onInit={migrate}>
+        <SQLiteProvider databaseName="planner.db" onInit={migrate} options={DB_OPTIONS}>
           <StatusBar style="dark" />
           <Stack screenOptions={{ contentStyle: { backgroundColor: paper.body } }} screenLayout={withJarvisKey}>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="task" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="workout" options={{ presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }} />
+            <Stack.Screen name="workout-start" options={{ headerShown: false, animation: 'none' }} />
             <Stack.Screen name="workout-finish" options={{ presentation: 'modal', ...modalHeader }} />
             <Stack.Screen name="history/[id]" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />
             <Stack.Screen name="body" options={{ title: '', ...modalHeader, headerBackButtonDisplayMode: 'minimal' }} />

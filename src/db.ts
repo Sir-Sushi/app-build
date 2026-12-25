@@ -252,6 +252,11 @@ const MIGRATIONS: (string | ((db: SQLiteDatabase) => Promise<void>))[] = [
   );
   CREATE INDEX assistant_messages_at ON assistant_messages(at);
   `,
+  // v15: water taps on the widget (src/widgets.ts): an id is here from the moment its glass is in water_logs until its file is
+  // gone, so a tap the app reads twice (a crash in between) still counts once.
+  `
+  CREATE TABLE widget_taps (id TEXT PRIMARY KEY);
+  `,
 ];
 
 export async function getSetting<T>(db: SQLiteDatabase, key: string, fallback: T): Promise<T> {

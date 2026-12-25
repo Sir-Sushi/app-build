@@ -205,8 +205,9 @@ export function onWorkoutActivityTap(listener: (target: string) => void) {
  * card switches to the result it carried for that key (a tick needs the screen: it only switches the card).
  */
 export function listenWorkoutActivityTaps(db: SQLiteDatabase) {
-  // e.source is the activity's id, not 'WorkoutActivity'; this is the app's only Live Activity, so take every tap
+  // e.source is the activity's id, not 'WorkoutActivity'; this is the app's only Live Activity, so take every tap but the widgets' water key
   const sub = widgets?.addUserInteractionListener((e) => {
+    if (e.target === 'water') return; // src/widgets.ts
     if (__DEV__) console.log(`[live activity] tap ${e.target}${screen ? '' : ' (workout screen closed)'}`);
     if (screen) return screen(e.target);
     restTap(db, e.target).catch((err) => console.warn('Live Activity tap', err));

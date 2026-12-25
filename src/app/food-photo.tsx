@@ -7,8 +7,10 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { estimateFromPhoto, type Estimate } from '@/ai-food';
 import { getAiKey, logLoose, setAiKey } from '@/food';
+import { ymd } from '@/lib/dates';
 import { fmtG, mealLabel } from '@/lib/nutrition';
 import { camera as cameraLook, font, keys, keyText, orange, paper, radius, space, type } from '@/lib/theme';
+import { mealAt } from '@/lib/widget-data';
 
 // shortcut: guarded require like food-scan, so this still opens on a build without expo-camera.
 let Camera: typeof import('expo-camera') | null = null;
@@ -16,6 +18,9 @@ try {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   Camera = require('expo-camera');
 } catch {}
+
+// the widget opens this from a closed app too: today, the meal that fits the time, and Today to go back to
+const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
 /** Photograph a plate; Gemini names the foods and estimates each portion; tick what's right and log it into the meal. */
 export default function FoodPhoto() {
@@ -37,7 +42,7 @@ export default function FoodPhoto() {
         </Text>
       )}
       <Pressable
-        onPress={() => router.back()}
+        onPress={leave}
         accessibilityRole="button"
         accessibilityLabel="Close"
         style={({ pressed }) => ({
@@ -61,7 +66,8 @@ export default function FoodPhoto() {
 function PhotoEstimate({ cam }: { cam: typeof import('expo-camera') }) {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
-  const p = useLocalSearchParams<{ date: string; meal: string }>();
+  const params = useLocalSearchParams<{ date?: string; meal?: string }>();
+  const [p] = useState(() => ({ date: params.date ?? ymd(new Date()), meal: params.meal ?? mealAt(new Date()) }));
   const [permission, request] = cam.useCameraPermissions();
   const camera = useRef<InstanceType<typeof cam.CameraView>>(null);
   const [key, setKey] = useState<string | null | undefined>(undefined); // undefined = still loading
@@ -123,7 +129,7 @@ function PhotoEstimate({ cam }: { cam: typeof import('expo-camera') }) {
           salt: null,
         });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+    leave();
   };
 
   if (!permission) return null;

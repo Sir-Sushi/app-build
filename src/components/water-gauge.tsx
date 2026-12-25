@@ -3,9 +3,8 @@ import { useEffect, useId, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedProps, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated';
 import Svg, { ClipPath, Defs, Ellipse, Line, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { CUP_ML } from '@/food';
 import { font, orange, paper, space, type } from '@/lib/theme';
-
-const CUP_ML = 250;
 
 /** Water as a tray of clear glasses: tap a glass to fill up to it, tap the last full one to empty it. The next glass to drink is ringed orange. */
 export function WaterGauge({ ml, goal, onSet }: { ml: number; goal: number; onSet: (ml: number) => void }) {

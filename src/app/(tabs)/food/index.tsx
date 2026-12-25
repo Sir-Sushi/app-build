@@ -20,8 +20,10 @@ import { adaptiveSuggestion, dayLogs, deleteLog, mealSlots, plannedMeals, type M
 import { fmtShortDay, sameDay, ymd } from '@/lib/dates';
 import { MEALS, sum, type Profile, type Targets } from '@/lib/nutrition';
 import { onDeleteCommitted, deleteWithUndo, useUndo } from '@/lib/undo';
+import { mealAt } from '@/lib/widget-data';
 import { onScheduled } from '@/scheduler';
 import { onSupplementsChanged } from '@/supplements';
+import { onWaterTaps } from '@/widgets';
 import { font, keys, keyText, orange, paper, radius, space, type } from '@/lib/theme';
 
 const NO_DAYS = new Set<string>();
@@ -38,7 +40,7 @@ export default function Food() {
   const [suggestion, setSuggestion] = useState<Suggestion>(null);
   const [slots, setSlots] = useState<MealPlanSlot[]>([]); // when to eat and how much, from the scheduler
   const [plan, setPlan] = useState<Awaited<ReturnType<typeof plannedMeals>>>([]); // the day's planned meals, for the Plan panel
-  const [meal, setMeal] = useState<string>(currentMeal); // the meal the keys and the list below act on
+  const [meal, setMeal] = useState<string>(() => mealAt(new Date())); // the meal the keys and the list below act on
   const { hidden } = useUndo();
   const date = ymd(day);
   useTabHere('food', { date, meal });
@@ -61,6 +63,7 @@ export default function Food() {
   useEffect(() => onDeleteCommitted(reload), [reload]);
   useEffect(() => onScheduled(reload), [reload]); // meals re-planned while the tab is open
   useEffect(() => onSupplementsChanged(reload), [reload]); // a ticked shake is in the totals
+  useEffect(() => onWaterTaps(reload), [reload]); // glasses tapped on the widget
 
   const shown = logs.filter((l) => !hidden.has(`f${l.id}`));
   const eaten = sum(shown.filter((l) => !l.planned));
@@ -305,10 +308,4 @@ export default function Food() {
       </Text>
     </ScrollView>
   );
-}
-
-/** The meal that fits the time of day, for the + key. */
-function currentMeal() {
-  const h = new Date().getHours();
-  return h < 10 ? 'breakfast' : h < 15 ? 'lunch' : h < 18 ? 'snacks' : 'dinner';
 }

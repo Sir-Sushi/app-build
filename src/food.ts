@@ -218,6 +218,8 @@ export async function saveRecipe(db: SQLiteDatabase, r: { id?: number; name: str
 
 // ---------- water ----------
 
+/** One glass: a tap on the gauge or on the widget. */
+export const CUP_ML = 250;
 export const waterOn = async (db: SQLiteDatabase, date: string) => (await db.getFirstAsync<{ ml: number }>('SELECT IFNULL(SUM(ml),0) AS ml FROM water_logs WHERE date=?', date))?.ml ?? 0;
 /** Sets the day's water total (the gauge works in totals, so one row per day). */
 export async function setWater(db: SQLiteDatabase, date: string, ml: number) {
