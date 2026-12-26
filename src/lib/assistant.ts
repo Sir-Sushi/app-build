@@ -89,7 +89,7 @@ export const TOOL_GUIDE: Record<ToolName, string> = {
   move_event: 'ref (e = calendar event or gym slot), date, time (its new start; the length stays)',
   log_water: 'amount in ml (adds to today)',
   log_food: 'ref (food), amount in g, meal',
-  quick_food: 'title, kcal, protein, carbs, fat, meal (your estimate, for a food without a ref)',
+  quick_food: 'title, meal, kcal, protein, carbs, fat (for a food without a ref: estimate all four numbers yourself for the portion eaten, a usual one if none is named)',
   confirm_meal: 'meal (a planned meal eaten as planned)',
   log_weight: 'amount in kg',
   start_workout: 'optional ref (routine)',
@@ -116,8 +116,34 @@ const absent = (v: unknown) => v == null || v === '';
 
 const plusYear = (ymd: string) => `${Number(ymd.slice(0, 4)) + 1}${ymd.slice(4)}`;
 
+/** The AI sometimes sends a number as text ("300", "5 g"). */
+const NUMBERS = ['amount', 'minutes', 'kcal', 'protein', 'carbs', 'fat'] as const;
+function withNumbers(raw: RawAction): RawAction {
+  const out = { ...raw };
+  for (const k of NUMBERS) {
+    const m = typeof out[k] === 'string' ? (out[k] as string).trim().match(/^(\d+(?:[.,]\d+)?) ?(?:g|kg|ml|kcal|min|minutes)?$/i) : null;
+    if (m) out[k] = num(m[1]);
+  }
+  return out;
+}
+
+/** The four numbers of an estimated food. One that is missing follows from the others (4 kcal per g protein and carbs, 9 per g fat); null when more are. */
+function estimate({ kcal, protein, carbs, fat }: RawAction) {
+  const missing = [kcal, protein, carbs, fat].filter(absent).length;
+  if (missing > 1) return null;
+  const [k, p, c, f] = [kcal, protein, carbs, fat].map(Number);
+  const rest = (n: number) => Math.max(0, Math.round(n));
+  return {
+    kcal: absent(kcal) ? rest(4 * p + 4 * c + 9 * f) : kcal,
+    protein: absent(protein) ? rest((k - 4 * c - 9 * f) / 4) : protein,
+    carbs: absent(carbs) ? rest((k - 4 * p - 9 * f) / 4) : carbs,
+    fat: absent(fat) ? rest((k - 4 * p - 4 * c) / 9) : fat,
+  };
+}
+
 /** Checks one action from the AI. Every value is checked here, whatever the schema promised; `today` is YYYY-MM-DD. */
-export function checkAction(raw: RawAction, refs: Refs, today: string): Checked {
+export function checkAction(given: RawAction, refs: Refs, today: string): Checked {
+  const raw = withNumbers(given);
   const no = (error: string): Checked => ({ ok: false, error });
   const yes = (action: Action): Checked => ({ ok: true, action });
   const pick = <T,>(from: Record<string, T>): T | null => (typeof raw.ref === 'string' && Object.hasOwn(from, raw.ref) ? from[raw.ref] : null);
@@ -165,8 +191,12 @@ export function checkAction(raw: RawAction, refs: Refs, today: string): Checked 
       const name = text(raw.title, 80);
       if (!name) return no('The food has no name.');
       if (!mealOk) return no('Which meal was it?');
-      if (!inRange(raw.kcal, 1, 5000) || !inRange(raw.protein, 0, 400) || !inRange(raw.carbs, 0, 800) || !inRange(raw.fat, 0, 400)) return no('Those calories don’t look right.');
-      return yes({ tool: 'quick_food', name, kcal: raw.kcal, protein: raw.protein, carbs: raw.carbs, fat: raw.fat, meal });
+      const n = estimate(raw);
+      if (!n) return no(`I still need the ${(['kcal', 'protein', 'carbs', 'fat'] as const).filter((k) => absent(raw[k])).join(', ')} for ${name}.`);
+      const { kcal, protein, carbs, fat } = n;
+      if (!inRange(kcal, 0, 5000)) return no('The calories have to be between 0 and 5000.');
+      if (!inRange(protein, 0, 400) || !inRange(carbs, 0, 800) || !inRange(fat, 0, 400)) return no('The protein, carbs or fat are too high for one meal.');
+      return yes({ tool: 'quick_food', name, kcal, protein, carbs, fat, meal });
     }
     case 'confirm_meal':
       return mealOk && refs.meals.includes(meal) ? yes({ tool: 'confirm_meal', meal }) : no('There’s no planned food for that meal today.');
