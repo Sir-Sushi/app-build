@@ -36,17 +36,25 @@ export async function allowMic(): Promise<boolean> {
   return (await Audio.AudioManager.requestRecordingPermissions()) === 'Granted';
 }
 
+let closing: Promise<void> = Promise.resolve(); // a conversation that still lets go of the sound
+
 /** The sound settings for waiting for Jarvis' name: other apps' music plays on, and vibrations stay on while the microphone is open. */
 export const liveSound = Audio && (async () => {
-  Audio?.AudioManager.setSystemOptions({ ios: { category: 'playAndRecord', mode: 'default', options: ['mixWithOthers', 'defaultToSpeaker', 'allowBluetoothA2DP'], allowHaptics: true, notifyOthersOnDeactivation: true } });
+  await closing; // else its last step would switch this off again
+  Audio?.AudioManager.setSystemOptions({ ios: { category: 'playAndRecord', mode: 'default', options: ['mixWithOthers', 'defaultToSpeaker', 'allowBluetoothA2DP', 'allowAirPlay'], allowHaptics: true, notifyOthersOnDeactivation: true } });
   await Audio?.AudioManager.setAudioSessionActivity(true);
 });
+
+/** Gives the sound back to the other apps: music that was stopped or turned down for Jarvis plays on. */
+export const quietSound = async () => Audio?.AudioManager.setAudioSessionActivity(false).catch(() => {});
 
 export async function openLiveAudio(on: Handlers): Promise<LiveAudio> {
   if (!Audio) throw new Error('This build has no live sound.');
   const { AudioContext, AudioManager, AudioRecorder } = Audio;
+  await closing;
+  // duckOthers: music gets quieter for the conversation. Without it iOS would stop it, and not every music app starts again by itself.
   AudioManager.setSystemOptions({
-    ios: { category: 'playAndRecord', mode: 'voiceChat', options: ['defaultToSpeaker', 'allowBluetoothHFP'], allowHaptics: true, notifyOthersOnDeactivation: true },
+    ios: { category: 'playAndRecord', mode: 'voiceChat', options: ['duckOthers', 'defaultToSpeaker', 'allowBluetoothHFP'], allowHaptics: true, notifyOthersOnDeactivation: true },
   });
   await AudioManager.setAudioSessionActivity(true);
 
@@ -59,8 +67,11 @@ export async function openLiveAudio(on: Handlers): Promise<LiveAudio> {
   Awake?.activateKeepAwakeAsync(AWAKE).catch(() => {}); // a locked screen would end the conversation
 
   let closed = false;
-  const close = async () => {
-    if (closed) return;
+  const close = () => {
+    if (!closed) closing = letGo();
+    return closing;
+  };
+  const letGo = async () => {
     closed = true;
     Awake?.deactivateKeepAwake(AWAKE).catch(() => {});
     interruption.remove();
@@ -71,7 +82,7 @@ export async function openLiveAudio(on: Handlers): Promise<LiveAudio> {
     await recorder.stop().catch(() => {});
     await speaker.close().catch(() => {});
     AudioManager.observeAudioInterruptions(false);
-    await AudioManager.setAudioSessionActivity(false).catch(() => {}); // music that paused for it plays on
+    await quietSound();
   };
 
   try {

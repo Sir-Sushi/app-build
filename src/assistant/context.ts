@@ -106,8 +106,8 @@ export async function buildContext(db: SQLiteDatabase, now: Date, shares: readon
   }
 
   if (has('gym')) {
-    const [week, recent, routines] = await Promise.all([gymWeek(db), recentWorkouts(db, 6), listRoutines(db)]);
-    add('gym', 'Gym this week', 2, week.map((s) => `${s.eventId && !s.done && s.start > now ? `${eventRef(s.eventId)} ` : ''}${dayName(ymd(s.start))} ${fmtTime(s.start)} ${s.title} | ${s.done ? 'done' : s.end && s.end < now ? 'missed' : 'planned'}`));
+    const [week, recent, routines] = await Promise.all([gymWeek(db, addDays(startOfDay(now), -7), 21), recentWorkouts(db, 6), listRoutines(db)]);
+    add('gym', 'Gym: last 7 days and planned ahead', 2, week.map((s) => `${s.eventId && !s.done && s.start > now ? `${eventRef(s.eventId)} ` : ''}${dayName(ymd(s.start))} ${fmtTime(s.start)} ${s.title} | ${s.done ? 'done' : s.end && s.end < now ? 'skipped' : 'planned'}`));
     const running = await activeWorkout(db);
     const live = running && (await getWorkout(db, running.id));
     if (live) add('gym', 'Workout running now', 1, [`${running.name}, started ${hm(running.start)}`, ...live.exercises.map((x) => `${x.exercise.name}: ${x.sets.filter((s) => s.done).map((s) => `${s.weight != null ? `${fmtKg(s.weight)} kg x ` : ''}${s.reps ?? `${s.duration_sec ?? 0} s`}`).join(', ') || 'no set yet'} (${x.sets.filter((s) => s.done).length} of ${x.sets.length} sets)`)]);

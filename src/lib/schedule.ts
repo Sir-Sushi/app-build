@@ -91,6 +91,37 @@ export function spreadDays<T>(days: T[], count: number): T[] {
   return Array.from({ length: count }, (_, i) => days[Math.floor((i * days.length) / count)]);
 }
 
+/** In the notes of a workout that was put off into another week: the day it was planned for. */
+export const insteadTag = (ymd: string) => `aio:instead:${ymd}`;
+export const insteadOf = (notes: string | null | undefined) => notes?.match(/aio:instead:(\d{4}-\d{2}-\d{2})/)?.[1] ?? null;
+
+const PUT_OFF_DAYS = 14;
+/**
+ * New start times for the workouts after one that goes on `first` (local midnight). `later` are their starts, in order. Each one that is
+ * now too close to the one before moves to the next day where `place` finds a time; the order stays, and there are as many days between
+ * two as in the old plan (two at most). Null when there is no room.
+ */
+export function postpone(first: Date, later: number[], place: (i: number, day: Date) => number | null): number[] | null {
+  const midnight = (ms: number) => {
+    const d = new Date(ms);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  };
+  const plus = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const gaps = later.slice(1).map((s, i) => Math.round((midnight(s).getTime() - midnight(later[i]).getTime()) / 86400000));
+  const gap = Math.min(2, Math.max(1, gaps.length ? Math.min(...gaps) : 1));
+  const out: number[] = [];
+  let before = first;
+  for (let i = 0; i < later.length; i++) {
+    const soonest = plus(before, gap);
+    let start: number | null = midnight(later[i]) >= soonest ? later[i] : null;
+    for (let n = 0; start == null && n < PUT_OFF_DAYS; n++) start = place(i, plus(soonest, n));
+    if (start == null) return null;
+    out.push(start);
+    before = midnight(start);
+  }
+  return out;
+}
+
 // ---------- meals ----------
 
 export type MealSlot = { meal: string; at: number };

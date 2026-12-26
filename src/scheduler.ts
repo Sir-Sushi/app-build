@@ -8,7 +8,7 @@ import { createGymEvent } from '@/gym-events';
 import { getSetting, setSetting } from '@/db';
 import { getAiKey, plannedMeals } from '@/food';
 import { addDays, addMinutes, fromYmd, startOfDay, startOfWeek, ymd } from '@/lib/dates';
-import { dayWindow, fits, freeSlots, partOf, plan, spreadDays, studyOffsets, type Job, type Span } from '@/lib/schedule';
+import { dayWindow, fits, freeSlots, insteadOf, partOf, plan, spreadDays, studyOffsets, type Job, type Span } from '@/lib/schedule';
 import { changedWithUndo } from '@/lib/undo';
 import { moveTask, openTasks, type Task } from '@/tasks';
 import { lessonsBetween, type Lesson } from '@/webuntis';
@@ -23,7 +23,7 @@ const SESSIONS_KEY = 'exam_sessions'; // { "date|subject": n } from the AI
 /** One workout per part of the split each week, in this order; a part uses the routine whose name matches it. */
 export type GymPlan = { split: string[]; from: string; to: string; minutes: number };
 export const GYM_KEY = 'gym_plan';
-const GYM_DEFAULT: GymPlan = { split: ['Chest', 'Back', 'Legs', 'Arms & core'], from: '17:00', to: '20:00', minutes: 75 };
+export const GYM_DEFAULT: GymPlan = { split: ['Chest', 'Back', 'Legs', 'Arms & core'], from: '17:00', to: '20:00', minutes: 75 };
  // shortcut: no settings screen yet; edit via setSetting(GYM_KEY)
 
 const listeners = new Set<() => void>();
@@ -285,6 +285,8 @@ async function run(db: SQLiteDatabase) {
   const fixed = [
     ...done.map((w) => ({ day: ymd(new Date(w.start)), name: w.name })),
     ...slots.filter((e) => !replaced.includes(e) && !missed.includes(e)).map((e) => ({ day: ymd(new Date(e.event.startDate)), name: e.event.title })),
+    // put off into another week (src/gym-plan.ts): its old week doesn't get it a second time
+    ...slots.flatMap((e) => (insteadOf(e.event.notes) ? [{ day: insteadOf(e.event.notes)!, name: e.event.title }] : [])),
   ];
   const wanted: { day: string; routineId: number; name: string }[] = [];
   for (let ws = weekStart; ws < end; ws = addDays(ws, 7)) {
@@ -360,10 +362,9 @@ async function run(db: SQLiteDatabase) {
 
 export type GymSlot = { key: string; start: Date; end: Date | null; title: string; done: boolean; workoutId: number | null; routineId: number | null; eventId: string | null };
 
-/** This week's gym (Mon–Sun) for the Gym tab: finished workouts, and planned gym events on days without one, in time order. */
-export async function gymWeek(db: SQLiteDatabase): Promise<GymSlot[]> {
-  const ws = startOfWeek(new Date());
-  const we = addDays(ws, 7);
+/** This week's gym (Mon–Sun) for the Gym tab, or `days` from `ws` on: finished workouts, and planned gym events on days without one, in time order. */
+export async function gymWeek(db: SQLiteDatabase, ws = startOfWeek(new Date()), days = 7): Promise<GymSlot[]> {
+  const we = addDays(ws, days);
   const [events, done] = await Promise.all([
     listVisibleEvents(db, ws, we).catch(() => []),
     db.getAllAsync<{ id: number; name: string; start: string; end: string; routine_id: number | null }>(

@@ -3,6 +3,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { getEvent, moveEvent, restoreEvent } from '@/calendar';
 import { dayLogs, deleteLog, getFood, logFood, quickAdd, restorePlanned, setWater, updateLog, waterOn } from '@/food';
+import { applyRebooking, postponed, rebookWorkout, type Rebooking } from '@/gym-plan';
 import { activeWorkout, bodyLogs, deleteBodyLog, getRoutine, logBody } from '@/gym';
 import type { Action } from '@/lib/assistant';
 import { fmtShortDay, fmtTime, fromYmd, ymd } from '@/lib/dates';
@@ -35,6 +36,9 @@ async function movableEvent(db: SQLiteDatabase, id: string) {
   if (!e || e.recurrenceRule) throw new Error('That event is gone or repeats now. Move it in the Calendar.');
   return e;
 }
+
+/** The plan the user saw is the one that is made, even if a minute passed. */
+const rebookings = new WeakMap<Action, Rebooking>();
 
 export async function describe(db: SQLiteDatabase, a: Action): Promise<Preview> {
   switch (a.tool) {
@@ -70,6 +74,12 @@ export async function describe(db: SQLiteDatabase, a: Action): Promise<Preview> 
     }
     case 'log_weight':
       return { title: `Log ${fmtKg(a.kg)} kg`, detail: 'Body weight · Today' };
+    case 'plan_workout': {
+      const plan = rebookings.get(a) ?? (await rebookWorkout(db, a));
+      rebookings.set(a, plan);
+      const day = (d: Date) => when(ymd(d), fmtTime(d));
+      return { title: plan.skipped ? `Put “${plan.name}” back` : `Plan “${plan.name}”`, detail: [day(plan.start), ...postponed(plan).map((m) => `${m.event.title} moves to ${day(m.start)}`)].join('\n') };
+    }
     case 'start_workout': {
       const running = await activeWorkout(db);
       if (running) throw new Error(`“${running.name}” is still running. Finish it first.`);
@@ -121,6 +131,8 @@ async function apply(db: SQLiteDatabase, a: Exclude<Action, { tool: 'delete_task
       await moveEvent(db, e, to, new Date(to.getTime() + end.getTime() - start.getTime())); // also pins a slot the scheduler placed
       return () => restoreEvent(db, e, start.toISOString(), end.toISOString(), notes);
     }
+    case 'plan_workout':
+      return applyRebooking(db, rebookings.get(a) ?? (await rebookWorkout(db, a)));
     case 'log_water': {
       await setWater(db, today, (await waterOn(db, today)) + a.ml);
       return async () => setWater(db, today, Math.max(0, (await waterOn(db, today)) - a.ml));

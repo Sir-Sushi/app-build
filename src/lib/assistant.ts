@@ -77,6 +77,7 @@ export type Action =
   | { tool: 'quick_food'; name: string; kcal: number; protein: number; carbs: number; fat: number; meal: string }
   | { tool: 'confirm_meal'; meal: string }
   | { tool: 'log_weight'; kg: number }
+  | { tool: 'plan_workout'; routineId: number; date: string | null; time: string | null }
   | { tool: 'start_workout'; routineId: number | null };
 export type ToolName = Action['tool'];
 
@@ -92,6 +93,7 @@ export const TOOL_GUIDE: Record<ToolName, string> = {
   quick_food: 'title, meal, kcal, protein, carbs, fat (for a food without a ref: estimate all four numbers yourself for the portion eaten, a usual one if none is named)',
   confirm_meal: 'meal (a planned meal eaten as planned)',
   log_weight: 'amount in kg',
+  plan_workout: 'ref (r = routine); optional date, time. Puts a skipped workout back, or an extra one in. Without a date the app takes the first free day. The workouts after it move back by themselves, so never move those too; the screen shows their new days',
   start_workout: 'optional ref (routine)',
 };
 export const TOOL_NAMES = Object.keys(TOOL_GUIDE) as ToolName[];
@@ -202,6 +204,13 @@ export function checkAction(given: RawAction, refs: Refs, today: string): Checke
       return mealOk && refs.meals.includes(meal) ? yes({ tool: 'confirm_meal', meal }) : no('There’s no planned food for that meal today.');
     case 'log_weight':
       return inRange(raw.amount, 30, 300) ? yes({ tool: 'log_weight', kg: Math.round(raw.amount * 10) / 10 }) : no('That body weight doesn’t look right.');
+    case 'plan_workout': {
+      const routineId = pick(refs.routines);
+      if (routineId == null) return no('I couldn’t find that routine.');
+      if (!absent(raw.date) && !dayOk(raw.date)) return no('That day doesn’t work for a workout.');
+      if (!absent(raw.time) && !isHm(raw.time)) return no('That time doesn’t work for a workout.');
+      return yes({ tool: 'plan_workout', routineId, date: absent(raw.date) ? null : (raw.date as string), time: absent(raw.time) ? null : (raw.time as string) });
+    }
     case 'start_workout': {
       if (absent(raw.ref)) return yes({ tool: 'start_workout', routineId: null });
       const routineId = pick(refs.routines);
@@ -266,6 +275,12 @@ export function readReply(raw: RawReply, refs: Refs, today: string) {
   if (actions.length > 1 && actions.some(isDestructive)) {
     actions.splice(0);
     problems.push('I delete one task at a time, with nothing else alongside.');
+  }
+  // each one moves the workouts after it, so the next can only be planned on top of it
+  const plans = actions.filter((a) => a.tool === 'plan_workout');
+  if (plans.length > 1 || (plans.length && actions.some((a) => a.tool === 'move_event'))) {
+    actions.splice(0, actions.length, ...actions.filter((a) => a === plans[0] || (a.tool !== 'plan_workout' && a.tool !== 'move_event')));
+    problems.push('I plan one workout at a time, because the later ones move with it. Then the next.');
   }
   const name = text(raw.lookup_name, 60);
   const lookup: Lookup | null = raw.lookup === 'food_days' ? { kind: 'food_days' } : raw.lookup === 'exercise' && name ? { kind: 'exercise', name } : null;

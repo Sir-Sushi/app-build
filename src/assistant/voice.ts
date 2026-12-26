@@ -74,7 +74,7 @@ export function listen(lang: Lang, hints: string[], on: Handlers): Listening {
     clearTimeout(timer);
     subs.forEach((s) => s.remove());
     if (subs.length) mic?.abort(); // harmless when it already ended
-    // once the microphone is really closed, give the sound back: music that paused for it plays on
+    // once the microphone is really closed, give the sound back: music is as loud as before
     setTimeout(() => {
       if (session !== sessions) return; // listening again
       try {
@@ -137,6 +137,7 @@ export function listen(lang: Lang, hints: string[], on: Handlers): Listening {
       maxAlternatives: 1,
       contextualStrings: hints,
       iosTaskHint: 'dictation',
+      iosCategory: { category: 'playAndRecord', categoryOptions: ['duckOthers', 'defaultToSpeaker', 'allowBluetooth'], mode: 'measurement' }, // music gets quieter instead of stopping
       volumeChangeEventOptions: { enabled: true, intervalMillis: 80 },
     });
   };
