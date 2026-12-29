@@ -10,7 +10,7 @@ import { addDays, fmtTime, fromYmd, startOfDay, ymd } from '@/lib/dates';
 import { fmtKg, sessionSummary } from '@/lib/lifting';
 import { mealLabel, sum } from '@/lib/nutrition';
 import { supplementSub } from '@/lib/supplement-text';
-import { gymWeek } from '@/scheduler';
+import { gymWeek, planRules } from '@/scheduler';
 import { dueOn } from '@/supplements';
 import { openTasks } from '@/tasks';
 import { lessonsBetween, type Lesson } from '@/webuntis';
@@ -37,7 +37,7 @@ export async function buildContext(db: SQLiteDatabase, now: Date, shares: readon
   const today = ymd(now);
   const tomorrow = ymd(addDays(now, 1));
   const days = [...new Set([today, tomorrow, ...(here?.date ? [here.date] : [])])];
-  const refs: Refs = { ...NO_REFS, tasks: {}, foods: {}, routines: {}, events: {} };
+  const refs: Refs = { ...NO_REFS, tasks: {}, foods: {}, routines: {}, events: {}, exams: {}, free: {} };
   const sections: ContextSection[] = [];
   const add = (share: Share, title: string, rank: number, lines: string[]) => sections.push({ share, title, rank, lines });
   let taskHere = '';
@@ -60,19 +60,27 @@ export async function buildContext(db: SQLiteDatabase, now: Date, shares: readon
         .join(' | ');
     add('plan', 'Open tasks', 1, tasks.map(line));
 
-    const events = (
+    const eventsOn = async (list: string[]) => (
       await Promise.all(
-        days.map(async (d) => {
+        list.map(async (d) => {
           const start = startOfDay(fromYmd(d));
-          const list = await listVisibleEvents(db, start, addDays(start, 1)).catch(() => []);
-          return list
+          const found = await listVisibleEvents(db, start, addDays(start, 1)).catch(() => []);
+          return found
             .filter((e) => has('gym') || !(e.event.notes?.includes(ROUTINE_TAG) || e.event.notes?.includes(WORKOUT_TAG))) // workouts are gym data
             .sort((a, b) => new Date(a.event.startDate).getTime() - new Date(b.event.startDate).getTime())
             .map(({ event: e, editable }) => `${canMoveEvent(e, editable) ? `${eventRef(e.id)} ` : ''}${dayName(d)} ${e.allDay ? 'all day' : `${fmtTime(new Date(e.startDate))}-${fmtTime(new Date(e.endDate))}`} ${e.title}`);
         }),
       )
     ).flat();
-    add('plan', 'Calendar', 2, events);
+    add('plan', 'Calendar', 2, await eventsOn(days));
+    add('plan', 'Calendar, rest of the week', 5, await eventsOn([2, 3, 4, 5, 6].map((n) => ymd(addDays(now, n))).filter((d) => !days.includes(d))));
+    const rules = await planRules(db);
+    rules.free.forEach((f, i) => (refs.free[`k${i + 1}`] = f));
+    add('plan', 'Planner', 3, [
+      `plans until ${rules.hours.schoolTo} on school days, ${rules.hours.freeFrom}-${rules.hours.freeTo} on others`,
+      ...(has('gym') ? [`gym plan: ${rules.gym.split.join(', ')} | each once a week, ${rules.gym.from}-${rules.gym.to}, ${rules.gym.minutes} min`] : []),
+      ...rules.free.map((f, i) => `k${i + 1} kept free: ${dayName(f.date)} ${f.from}-${f.to}`),
+    ]);
   }
 
   if (has('school')) {
@@ -82,7 +90,9 @@ export async function buildContext(db: SQLiteDatabase, now: Date, shares: readon
     const next = ahead.find((l) => l.state !== 'cancelled' && new Date(l.end) > now)?.start.slice(0, 10);
     const shown = new Set([...days, next]);
     add('school', 'Lessons', 3, [...ahead, ...other].filter((l) => shown.has(l.start.slice(0, 10))).map(lessonLine));
-    add('school', 'Exams ahead', 1, [...new Set(ahead.filter((l) => l.exam && l.state !== 'cancelled').map((l) => `${dayName(l.start.slice(0, 10))} ${l.subject}: ${l.exam}`))]);
+    const exams = [...new Map(ahead.filter((l) => l.exam && l.state !== 'cancelled').map((l) => [`${l.start.slice(0, 10)}|${l.subject}`, l])).entries()]; // the scheduler's own keys
+    exams.forEach(([key], i) => (refs.exams[`x${i + 1}`] = key));
+    add('school', 'Exams ahead', 1, exams.map(([, l], i) => `x${i + 1} ${dayName(l.start.slice(0, 10))} ${l.subject}: ${l.exam}`));
   }
 
   if (has('food')) {

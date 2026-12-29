@@ -5,14 +5,16 @@ import { getEvent, moveEvent, restoreEvent } from '@/calendar';
 import { dayLogs, deleteLog, getFood, logFood, quickAdd, restorePlanned, setWater, updateLog, waterOn } from '@/food';
 import { applyRebooking, postponed, rebookWorkout, type Rebooking } from '@/gym-plan';
 import { activeWorkout, bodyLogs, deleteBodyLog, getRoutine, logBody } from '@/gym';
-import type { Action } from '@/lib/assistant';
+import { preparePlan } from '@/assistant/plan-tools';
+import { getSetting, setSetting } from '@/db';
+import { isPlanAction, type Action, type PlanAction } from '@/lib/assistant';
 import { fmtShortDay, fmtTime, fromYmd, ymd } from '@/lib/dates';
 import { fmtKg } from '@/lib/lifting';
 import { mealLabel, scale } from '@/lib/nutrition';
 import { beginWorkout } from '@/lib/start-workout';
 import { changedWithUndo, deleteWithUndo } from '@/lib/undo';
 import { taskKey } from '@/lib/use-day-data';
-import { runScheduler } from '@/scheduler';
+import { runScheduler, SESSIONS_KEY } from '@/scheduler';
 import { deleteTask, getTask, moveTask, restoreTask, saveTask, setDone, type Task } from '@/tasks';
 
 /** One line of the preview: what happens, and the detail that lets you catch a mistake. */
@@ -39,8 +41,19 @@ async function movableEvent(db: SQLiteDatabase, id: string) {
 
 /** The plan the user saw is the one that is made, even if a minute passed. */
 const rebookings = new WeakMap<Action, Rebooking>();
+const plans = new WeakMap<Action, Awaited<ReturnType<typeof preparePlan>>>();
+async function planFor(db: SQLiteDatabase, a: PlanAction) {
+  const plan = plans.get(a) ?? (await preparePlan(db, a));
+  plans.set(a, plan);
+  return plan;
+}
+const PRIORITY = ['', 'important', 'normal', 'can wait'];
 
 export async function describe(db: SQLiteDatabase, a: Action): Promise<Preview> {
+  if (isPlanAction(a)) {
+    const { title, detail } = await planFor(db, a);
+    return { title, detail };
+  }
   switch (a.tool) {
     case 'add_task':
       return { title: `Add “${a.title}”`, detail: `${when(a.due, a.time)}${a.time ? ` · ${a.minutes} min` : ''}` };
@@ -57,6 +70,14 @@ export async function describe(db: SQLiteDatabase, a: Action): Promise<Preview> 
       const e = await movableEvent(db, a.eventId);
       const from = new Date(e.startDate);
       return { title: `Move “${e.title}”`, detail: `From ${when(ymd(from), fmtTime(from))} to ${when(a.date, a.time)}` };
+    }
+    case 'edit_task': {
+      const t = await openTask(db, a.id);
+      return { title: `Change “${t.title}”`, detail: [a.minutes && `${t.duration_min} → ${a.minutes} min`, a.priority && PRIORITY[a.priority]].filter(Boolean).join(' · ') };
+    }
+    case 'study_sessions': {
+      const [date, subject] = a.exam.split('|');
+      return { title: `${a.sessions} study ${a.sessions === 1 ? 'session' : 'sessions'} for ${subject}`, detail: `Exam ${fmtShortDay(fromYmd(date))} · the planner places them` };
     }
     case 'log_water':
       return { title: `Log ${a.ml} ml of water`, detail: `${(await waterOn(db, ymd(new Date()))) + a.ml} ml today` };
@@ -100,7 +121,19 @@ type Undo = () => Promise<unknown>;
 /** Does one action and returns how to take it back. */
 async function apply(db: SQLiteDatabase, a: Exclude<Action, { tool: 'delete_task' | 'start_workout' }>): Promise<Undo> {
   const today = ymd(new Date());
+  if (isPlanAction(a)) return (await planFor(db, a)).apply();
   switch (a.tool) {
+    case 'edit_task': {
+      const t = await openTask(db, a.id);
+      const set = (min: number, ai: number | null, priority: number | null) => db.runAsync('UPDATE tasks SET duration_min = ?, ai_min = ?, priority = ?, ai_at = COALESCE(ai_at, ?) WHERE id = ?', min, ai, priority, new Date().toISOString(), t.id);
+      await set(a.minutes ?? t.duration_min, a.minutes ?? t.ai_min, a.priority ?? t.priority); // ai_min too: at exactly 30 min the planner would take the AI's guess
+      return () => set(t.duration_min, t.ai_min, t.priority);
+    }
+    case 'study_sessions': {
+      const before = await getSetting<Record<string, number>>(db, SESSIONS_KEY, {});
+      await setSetting(db, SESSIONS_KEY, { ...before, [a.exam]: a.sessions });
+      return () => setSetting(db, SESSIONS_KEY, before);
+    }
     case 'add_task': {
       const id = await saveTask(db, { title: a.title, notes: null, due: a.due, start: a.due && a.time ? at(a.due, a.time).toISOString() : null, duration_min: a.minutes, repeat: 'none', remind_min: null });
       return async () => {

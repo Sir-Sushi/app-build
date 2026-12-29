@@ -8,16 +8,20 @@ export type Job = { key: string; minutes: number; earliest: number; deadline: nu
 export const BUFFER_MIN = 15;
 const MIN = 60000;
 
-/** Where blocks may go on `day` (local midnight): school days from the last lesson + buffer to 21:00, else 10:00–20:00. */
-export function dayWindow(day: Date, lessons: Span[]): Span {
-  const at = (h: number, m = 0) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
-  if (!lessons.length) return { start: at(10), end: at(20) };
-  return { start: Math.max(...lessons.map((l) => l.end)) + BUFFER_MIN * MIN, end: at(21) };
+/** When the planner may use a day: until `schoolTo` after school, `freeFrom`–`freeTo` on days without. HH:MM. */
+export type DayHours = { schoolTo: string; freeFrom: string; freeTo: string };
+export const DAY_HOURS: DayHours = { schoolTo: '21:00', freeFrom: '10:00', freeTo: '20:00' };
+
+/** Where blocks may go on `day` (local midnight): school days from the last lesson + buffer, else the free-day hours. */
+export function dayWindow(day: Date, lessons: Span[], hours: DayHours = DAY_HOURS): Span {
+  const at = (hm: string) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), Number(hm.slice(0, 2)), Number(hm.slice(3, 5))).getTime();
+  if (!lessons.length) return { start: at(hours.freeFrom), end: at(hours.freeTo) };
+  return { start: Math.max(...lessons.map((l) => l.end)) + BUFFER_MIN * MIN, end: at(hours.schoolTo) };
 }
 
-/** `windows` minus `busy`, each busy span padded by the buffer on both sides. */
-export function freeSlots(windows: Span[], busy: Span[]): Span[] {
-  const pad = busy.map((b) => ({ start: b.start - BUFFER_MIN * MIN, end: b.end + BUFFER_MIN * MIN })).sort((a, b) => a.start - b.start);
+/** `windows` minus `busy`, each busy span padded by the buffer on both sides (0 for time that is only kept free). */
+export function freeSlots(windows: Span[], busy: Span[], bufferMin = BUFFER_MIN): Span[] {
+  const pad = busy.map((b) => ({ start: b.start - bufferMin * MIN, end: b.end + bufferMin * MIN })).sort((a, b) => a.start - b.start);
   const out: Span[] = [];
   for (const w of [...windows].sort((a, b) => a.start - b.start)) {
     let from = w.start;

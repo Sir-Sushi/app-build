@@ -2,12 +2,11 @@
 // Everything it places is pinned, so the scheduler leaves it alone. The day arithmetic is `postpone` in src/lib/schedule.ts.
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { AUTO_TAG, deleteEventById, getEvent, listVisibleEvents, restoreEvent, ROUTINE_TAG, routineIdOf, WORKOUT_TAG, type CalEvent } from '@/calendar';
-import { getSetting } from '@/db';
 import { getRoutine } from '@/gym';
 import { createGymEvent } from '@/gym-events';
 import { addDays, fromYmd, startOfDay, startOfWeek, ymd } from '@/lib/dates';
 import { dayWindow, fits, freeSlots, insteadOf, insteadTag, postpone, type Span } from '@/lib/schedule';
-import { GYM_DEFAULT, GYM_KEY, type GymPlan } from '@/scheduler';
+import { planRules } from '@/scheduler';
 import { openTasks } from '@/tasks';
 import { lessonsBetween } from '@/webuntis';
 
@@ -31,13 +30,13 @@ export async function rebookWorkout(db: SQLiteDatabase, want: { routineId: numbe
   if (!routine) throw new Error('That routine was deleted.');
   const name = routine.routine.name;
   const until = addDays(today, AHEAD_DAYS);
-  const [events, lessons, tasks, gym, workouts] = await Promise.all([
+  const [events, lessons, tasks, { gym, hours, free: kept }, workouts] = await Promise.all([
     listVisibleEvents(db, addDays(today, -BACK_DAYS), until).catch(() => {
       throw new Error('I can’t see your calendar. Allow it in the iPhone’s Settings.');
     }),
     lessonsBetween(db, ymd(today), ymd(until)),
     openTasks(db),
-    getSetting<GymPlan>(db, GYM_KEY, GYM_DEFAULT),
+    planRules(db),
     db.getAllAsync<{ start: string }>('SELECT start FROM workouts WHERE start >= ?', addDays(today, -BACK_DAYS).toISOString()),
   ]);
   const trained = new Set(workouts.map((w) => ymd(new Date(w.start))));
@@ -53,6 +52,7 @@ export async function rebookWorkout(db: SQLiteDatabase, want: { routineId: numbe
     ...events.filter((e) => !e.event.allDay && !upcoming.includes(e.event)).map((e) => spanOf(e.event)),
     ...lessons.filter((l) => l.state !== 'cancelled').map((l) => ({ start: new Date(l.start).getTime(), end: new Date(l.end).getTime() })),
     ...tasks.filter((t) => t.start && t.auto !== 1).map((t) => ({ start: new Date(t.start!).getTime(), end: new Date(t.start!).getTime() + t.duration_min * 60000 })), // the scheduler moves its own
+    ...kept.map((f) => ({ start: at(fromYmd(f.date), f.from), end: at(fromYmd(f.date), f.to) })),
   ];
   /** Its usual time that day, else the first free one in the gym hours, else any that day. */
   const place = (day: Date, hm: string, ms: number): number | null => {
@@ -60,7 +60,7 @@ export async function rebookWorkout(db: SQLiteDatabase, want: { routineId: numbe
     if (usual > now && fits({ start: usual, end: usual + ms }, freeSlots([{ start: day.getTime(), end: addDays(day, 1).getTime() }], busy))) return usual;
     const soon = Math.ceil(now / STEP) * STEP;
     const school = lessons.filter((l) => l.start.slice(0, 10) === ymd(day) && l.state !== 'cancelled').map((l) => ({ start: new Date(l.start).getTime(), end: new Date(l.end).getTime() }));
-    for (const w of [{ start: at(day, gym.from), end: at(day, gym.to) }, dayWindow(day, school)]) {
+    for (const w of [{ start: at(day, gym.from), end: at(day, gym.to) }, dayWindow(day, school, hours)]) {
       const free = freeSlots([{ start: Math.max(w.start, soon), end: w.end }], busy).find((s) => s.end - s.start >= ms);
       if (free) return free.start;
     }

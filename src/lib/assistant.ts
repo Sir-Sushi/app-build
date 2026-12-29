@@ -62,11 +62,26 @@ export type Refs = {
   foods: Record<string, number>;
   routines: Record<string, number>;
   events: Record<string, string>; // calendar events and gym slots that may be moved
+  exams: Record<string, string>; // "date|subject"
+  free: Record<string, { date: string; from: string; to: string }>; // time the planner keeps free
   meals: readonly string[]; // today's planned meals with food, by meal id
 };
-export const NO_REFS: Refs = { tasks: {}, foods: {}, routines: {}, events: {}, meals: [] };
+export const NO_REFS: Refs = { tasks: {}, foods: {}, routines: {}, events: {}, exams: {}, free: {}, meals: [] };
+
+/** What the planner (src/scheduler.ts) can be told; carried out in src/assistant/plan-tools.ts. Times are HH:MM, `to` can be 24:00. */
+export type PlanAction =
+  | { tool: 'replan'; date: string; days: number; from: string | null; to: string | null; all: boolean }
+  | { tool: 'keep_free'; date: string; from: string; to: string }
+  | { tool: 'use_again'; date: string; from: string; to: string }
+  | { tool: 'gym_rules'; split: string[] | null; from: string | null; to: string | null; minutes: number | null }
+  | { tool: 'day_hours'; days: 'school' | 'free' | null; from: string | null; to: string | null };
+const PLAN_TOOLS = ['replan', 'keep_free', 'use_again', 'gym_rules', 'day_hours'] as const;
+export const isPlanAction = (a: Action): a is PlanAction => (PLAN_TOOLS as readonly string[]).includes(a.tool);
 
 export type Action =
+  | PlanAction
+  | { tool: 'edit_task'; id: number; minutes: number | null; priority: number | null }
+  | { tool: 'study_sessions'; exam: string; sessions: number }
   | { tool: 'add_task'; title: string; due: string | null; time: string | null; minutes: number }
   | { tool: 'complete_task'; id: number }
   | { tool: 'move_task'; id: number; due: string; time: string | null }
@@ -86,6 +101,7 @@ export const TOOL_GUIDE: Record<ToolName, string> = {
   add_task: 'title; optional date, time, minutes',
   complete_task: 'ref (task)',
   move_task: 'ref (task), date; optional time (moves its block)',
+  edit_task: 'ref (task); minutes (how long it takes) and/or priority (1 important, 2 normal, 3 can wait). The planner uses both',
   delete_task: 'ref (task)',
   move_event: 'ref (e = calendar event or gym slot), date, time (its new start; the length stays)',
   log_water: 'amount in ml (adds to today)',
@@ -95,6 +111,12 @@ export const TOOL_GUIDE: Record<ToolName, string> = {
   log_weight: 'amount in kg',
   plan_workout: 'ref (r = routine); optional date, time. Puts a skipped workout back, or an extra one in. Without a date the app takes the first free day. The workouts after it move back by themselves, so never move those too; the screen shows their new days',
   start_workout: 'optional ref (routine)',
+  replan: 'arranges the tasks, study sessions and gym of a day anew, around school and appointments ("I am running late", "replan my week"). date (default today), days (1 to 7, default 1), time (nothing before it on the first day, such as when they get home), end (nothing after it), all (true only if tasks placed by hand may move too)',
+  keep_free: 'date, time, end: the planner leaves this time empty and moves what is there (no time and end = the whole day)',
+  use_again: 'ref (k = time kept free): the planner may use it again',
+  gym_rules: 'the weekly gym plan; any of: time and end (hours the gym may be in), minutes (length), title (the split in order, such as "Push, Pull, Legs", one workout a week each)',
+  day_hours: 'hours the planner may use; end (latest), time (earliest, only for days without school), optional day_type "school" or "free"',
+  study_sessions: 'ref (x = exam), amount (1 to 5 study sessions before it)',
 };
 export const TOOL_NAMES = Object.keys(TOOL_GUIDE) as ToolName[];
 
@@ -102,7 +124,7 @@ export const TOOL_NAMES = Object.keys(TOOL_GUIDE) as ToolName[];
 export const isDestructive = (a: Action) => a.tool === 'delete_task';
 
 /** The AI's raw action, before any check. */
-export type RawAction = Partial<Record<'tool' | 'ref' | 'title' | 'date' | 'time' | 'meal', unknown> & Record<'amount' | 'minutes' | 'kcal' | 'protein' | 'carbs' | 'fat', unknown>>;
+export type RawAction = Partial<Record<'tool' | 'ref' | 'title' | 'date' | 'time' | 'end' | 'day_type' | 'all' | 'meal', unknown> & Record<'amount' | 'days' | 'priority' | 'minutes' | 'kcal' | 'protein' | 'carbs' | 'fat', unknown>>;
 export type Checked = { ok: true; action: Action } | { ok: false; error: string };
 
 const isYmd = (v: unknown): v is string => {
@@ -116,10 +138,12 @@ const inRange = (v: unknown, min: number, max: number): v is number => typeof v 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 const absent = (v: unknown) => v == null || v === '';
 
+const PLAN_DAYS = 7; // as far as the scheduler plans
+const dayMs = (ymd: string) => Date.parse(`${ymd}T00:00:00Z`);
 const plusYear = (ymd: string) => `${Number(ymd.slice(0, 4)) + 1}${ymd.slice(4)}`;
 
 /** The AI sometimes sends a number as text ("300", "5 g"). */
-const NUMBERS = ['amount', 'minutes', 'kcal', 'protein', 'carbs', 'fat'] as const;
+const NUMBERS = ['amount', 'days', 'priority', 'minutes', 'kcal', 'protein', 'carbs', 'fat'] as const;
 function withNumbers(raw: RawAction): RawAction {
   const out = { ...raw };
   for (const k of NUMBERS) {
@@ -152,6 +176,9 @@ export function checkAction(given: RawAction, refs: Refs, today: string): Checke
   const dayOk = (v: unknown): v is string => isYmd(v) && v >= today && v <= plusYear(today);
   const mealOk = (MEAL_IDS as readonly unknown[]).includes(raw.meal);
   const meal = raw.meal as string;
+  const hm = (v: unknown) => (absent(v) ? null : (v as string));
+  // a time of day and a later end, each optional
+  const hoursOk = (absent(raw.time) || isHm(raw.time)) && (absent(raw.end) || raw.end === '24:00' || isHm(raw.end)) && (absent(raw.time) || absent(raw.end) || (raw.time as string) < (raw.end as string));
 
   switch (raw.tool) {
     case 'add_task': {
@@ -180,6 +207,49 @@ export function checkAction(given: RawAction, refs: Refs, today: string): Checke
       const eventId = pick(refs.events);
       if (eventId == null) return no('I can’t move that one. Repeating events and other people’s calendars stay as they are.');
       return dayOk(raw.date) && isHm(raw.time) ? yes({ tool: 'move_event', eventId, date: raw.date, time: raw.time }) : no('I need a day and a time to move it to.');
+    }
+    case 'edit_task': {
+      const id = pick(refs.tasks);
+      if (id == null) return no('I couldn’t find that task.');
+      if (absent(raw.minutes) && absent(raw.priority)) return no('What should I change about the task?');
+      if (!absent(raw.minutes) && !inRange(raw.minutes, 5, 600)) return no('A task lasts from 5 minutes to 10 hours.');
+      if (!absent(raw.priority) && ![1, 2, 3].includes(raw.priority as number)) return no('A task is important, normal or can wait.');
+      return yes({ tool: 'edit_task', id, minutes: absent(raw.minutes) ? null : Math.round(raw.minutes as number), priority: absent(raw.priority) ? null : (raw.priority as number) });
+    }
+    case 'study_sessions': {
+      const exam = pick(refs.exams);
+      if (exam == null) return no('I couldn’t find that exam.');
+      return inRange(raw.amount, 1, 5) ? yes({ tool: 'study_sessions', exam, sessions: Math.round(raw.amount) }) : no('I plan one to five study sessions for an exam.');
+    }
+    case 'replan': {
+      const date = absent(raw.date) ? today : raw.date;
+      const days = absent(raw.days) ? 1 : raw.days;
+      const ahead = dayOk(date) ? Math.round((dayMs(date) - dayMs(today)) / 86400000) : -1;
+      if (ahead < 0 || ahead >= PLAN_DAYS || !inRange(days, 1, 31)) return no('I plan today and the next six days.');
+      if (!hoursOk) return no('Those times don’t work.');
+      return yes({ tool: 'replan', date: date as string, days: Math.min(Math.round(days), PLAN_DAYS - ahead), from: hm(raw.time), to: hm(raw.end), all: raw.all === true });
+    }
+    case 'keep_free':
+      if (!dayOk(raw.date)) return no('Which day should I keep free?');
+      return hoursOk ? yes({ tool: 'keep_free', date: raw.date, from: hm(raw.time) ?? '00:00', to: hm(raw.end) ?? '24:00' }) : no('Those times don’t work.');
+    case 'use_again': {
+      const kept = pick(refs.free);
+      return kept ? yes({ tool: 'use_again', ...kept }) : no('I couldn’t find that time.');
+    }
+    case 'gym_rules': {
+      const split = absent(raw.title) ? null : text(raw.title, 200).split(',').map((p) => p.trim()).filter(Boolean);
+      if (split && (!split.length || split.length > 7 || new Set(split.map((p) => p.toLowerCase())).size < split.length)) return no('A gym split has one to seven different workouts.');
+      if (!hoursOk || raw.end === '24:00') return no('Those times don’t work.');
+      if (!absent(raw.minutes) && !inRange(raw.minutes, 15, 240)) return no('A workout lasts from 15 minutes to 4 hours.');
+      if (!split && absent(raw.time) && absent(raw.end) && absent(raw.minutes)) return no('What should I change about the gym plan?');
+      return yes({ tool: 'gym_rules', split, from: hm(raw.time), to: hm(raw.end), minutes: absent(raw.minutes) ? null : Math.round(raw.minutes as number) });
+    }
+    case 'day_hours': {
+      const days = raw.day_type === 'school' || raw.day_type === 'free' ? raw.day_type : null;
+      if (!hoursOk || raw.end === '24:00') return no('Those times don’t work.');
+      if (days === 'school' && !absent(raw.time)) return no('On school days I plan from the last lesson on. I can change when the day ends.');
+      if (absent(raw.time) && absent(raw.end)) return no('Which hours should I use?');
+      return yes({ tool: 'day_hours', days, from: hm(raw.time), to: hm(raw.end) });
     }
     case 'log_water':
       return inRange(raw.amount, 10, 3000) ? yes({ tool: 'log_water', ml: Math.round(raw.amount) }) : no('Water goes from 10 ml to 3 litres at a time.');
@@ -244,6 +314,11 @@ export const REPLY_SCHEMA = {
           title: { type: 'string' },
           date: { type: 'string', description: 'YYYY-MM-DD' },
           time: { type: 'string', description: 'HH:MM, 24 h' },
+          end: { type: 'string', description: 'HH:MM, 24 h' },
+          days: { type: 'number' },
+          day_type: { type: 'string', enum: ['school', 'free'] },
+          all: { type: 'boolean' },
+          priority: { type: 'number' },
           meal: { type: 'string', enum: [...MEAL_IDS] },
           amount: { type: 'number' },
           minutes: { type: 'number' },
@@ -276,11 +351,13 @@ export function readReply(raw: RawReply, refs: Refs, today: string) {
     actions.splice(0);
     problems.push('I delete one task at a time, with nothing else alongside.');
   }
-  // each one moves the workouts after it, so the next can only be planned on top of it
-  const plans = actions.filter((a) => a.tool === 'plan_workout');
-  if (plans.length > 1 || (plans.length && actions.some((a) => a.tool === 'move_event'))) {
-    actions.splice(0, actions.length, ...actions.filter((a) => a === plans[0] || (a.tool !== 'plan_workout' && a.tool !== 'move_event')));
-    problems.push('I plan one workout at a time, because the later ones move with it. Then the next.');
+  // a new plan is worked out from how things stand now, so nothing else may change the plan in the same step
+  const plans = (a: Action) => a.tool === 'plan_workout' || isPlanAction(a);
+  const touches = (a: Action) => plans(a) || ['move_event', 'move_task', 'edit_task', 'study_sessions'].includes(a.tool);
+  if (actions.some(plans) && actions.filter(touches).length > 1) {
+    const first = actions.find(touches);
+    actions.splice(0, actions.length, ...actions.filter((a) => a === first || !touches(a)));
+    problems.push('I change the plan one step at a time, because the rest moves with it. Then the next.');
   }
   const name = text(raw.lookup_name, 60);
   const lookup: Lookup | null = raw.lookup === 'food_days' ? { kind: 'food_days' } : raw.lookup === 'exercise' && name ? { kind: 'exercise', name } : null;

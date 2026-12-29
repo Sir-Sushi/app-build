@@ -36,7 +36,14 @@ const CONFIRM: Record<Action['tool'], string> = {
   quick_food: 'Log it',
   confirm_meal: 'I ate it',
   log_weight: 'Log it',
+  edit_task: 'Change it',
   plan_workout: 'Plan it',
+  replan: 'Replan it',
+  keep_free: 'Keep it free',
+  use_again: 'Use it again',
+  gym_rules: 'Change it',
+  day_hours: 'Change it',
+  study_sessions: 'Plan it',
   start_workout: 'Start it',
 };
 
